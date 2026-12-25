@@ -4,6 +4,16 @@
 
 Thelyn is a self-hosted infrastructure operations tool for a single server or a fleet. Community Edition connects supported Linux hosts, Docker and Proxmox systems, and configured APIs. It provides inventory, manual diagnosis, deliberate updates, policy, approvals and operation evidence through one Web interface and MCP. You do not need an AI assistant to operate Thelyn. The Web UI and MCP service are separate entry points.
 
+## Screenshots
+
+These screenshots show a fresh example installation, not production infrastructure.
+
+![Thelyn overview dashboard](assets/screenshots/dashboard.png)
+
+![Thelyn InfraScan inventory](assets/screenshots/infrastructure.png)
+
+![Thelyn MCP settings and credential storage](assets/screenshots/mcp-settings.png)
+
 ## New to Thelyn?
 
 Start with the [Docker Compose quickstart](docs/QUICKSTART.md). It installs the combined Web UI, authenticated MCP and shared operator state on a supported Docker host, then guides you to your first browser login and a connected target. You do not need Docker, Proxmox, and SSH targets all at once.
