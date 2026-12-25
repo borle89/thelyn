@@ -1,0 +1,30 @@
+# Standard full CE overlay: load with compose.mcp.yaml and web-ui/compose.yaml
+# in ONE Compose project. Reuse its existing commander-state volume.
+# Do not run this service alongside an existing collector for the same DB.
+services:
+  mcp:
+    environment:
+      HOMELAB_COMMANDER_HISTORY_DB: ${COMMANDER_HISTORY_DB:-/var/lib/commander/history.sqlite}
+      # Keep the existing core audit writer's configured sink untouched.
+  web-ui:
+    environment:
+      HOMELAB_COMMANDER_HISTORY_DB: ${COMMANDER_HISTORY_DB:-/var/lib/commander/history.sqlite}
+      HOMELAB_COMMANDER_WEB_AUDIT_FILE: ${COMMANDER_HISTORY_AUDIT_FILE:-/var/lib/commander/audit.jsonl}
+  history:
+    # Reuse the packaged core's image, target configuration, shared policy
+    # state, Triage archive and named volume; never use the HTTP credential.
+    extends:
+      file: compose.mcp.yaml
+      service: mcp
+    stdin_open: false
+    init: true
+    restart: unless-stopped
+    entrypoint: ["python", "-m", "homelab_commander.history_worker"]
+    command: ["--interval-seconds", "${COMMANDER_HISTORY_INTERVAL_SECONDS:-60}"]
+    environment:
+      HOMELAB_COMMANDER_HISTORY_DB: ${COMMANDER_HISTORY_DB:-/var/lib/commander/history.sqlite}
+      HOMELAB_COMMANDER_WEB_AUDIT_FILE: ${COMMANDER_HISTORY_AUDIT_FILE:-/var/lib/commander/audit.jsonl}
+      # Internal passive collector reads keep their existing audit sink on
+      # stderr; do not generate self-feeding records in the collected core log.
+      HOMELAB_COMMANDER_AUDIT_FILE: ""
+      HOMELAB_COMMANDER_AUDIT_STDERR: "1"

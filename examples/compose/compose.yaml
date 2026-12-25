@@ -1,0 +1,27 @@
+services:
+  commander:
+    build:
+      context: ../..
+      dockerfile: examples/compose/Dockerfile
+    image: homelab-commander-local:example
+    user: "10001:10001"
+    init: true
+    stdin_open: true
+    tty: false
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOMELAB_COMMANDER_IDENTITY: local-compose
+      HOMELAB_COMMANDER_POLICY: /etc/commander/policy.json
+      HOMELAB_COMMANDER_AUDIT_FILE: /var/log/commander/audit.jsonl
+      HOMELAB_COMMANDER_PROXMOX_CONFIG: /etc/commander/proxmox.json
+      HOMELAB_COMMANDER_CREDENTIALS_CONFIG: /etc/commander/credentials.json
+    volumes:
+      - ./local/proxmox.json:/etc/commander/proxmox.json:ro
+      - ./local/credentials.json:/etc/commander/credentials.json:ro
+      - ./local/proxmox_api_token:/run/commander-credentials/proxmox_api_token:ro
+      - ./policy.example.json:/etc/commander/policy.json:ro
+      - ./local/audit:/var/log/commander

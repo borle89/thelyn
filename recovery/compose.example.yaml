@@ -1,0 +1,29 @@
+# Independent Turnback host. Use a previously verified Recovery image.
+services:
+  recovery:
+    image: ${TURNBACK_IMAGE:?Set the verified Recovery image}
+    restart: "no"
+    entrypoint: ["python3", "/usr/local/lib/recovery_web.py"]
+    command:
+      - "--generations"
+      - "/turnback/generations"
+      - "--keys"
+      - "/turnback/keys"
+      - "--output"
+      - "/turnback/restores"
+      - "--bind"
+      - "0.0.0.0"
+      - "--port"
+      - "8443"
+      - "--tls-cert"
+      - "/turnback/tls/server.crt"
+      - "--tls-key"
+      - "/turnback/tls/server.key"
+    volumes:
+      - "${TURNBACK_GENERATIONS:?Set the persistent generation directory}:/turnback/generations:ro"
+      - "${TURNBACK_KEYS:?Set the independent keypair directory}:/turnback/keys:ro"
+      - "${TURNBACK_RESTORES:?Set the recovery staging directory}:/turnback/restores"
+      - "${TURNBACK_TLS_CERT:?Set the TLS certificate}:/turnback/tls/server.crt:ro"
+      - "${TURNBACK_TLS_KEY:?Set the TLS key}:/turnback/tls/server.key:ro"
+    ports:
+      - "${TURNBACK_HOST_BIND:?Set the independent host bind address}:${TURNBACK_PORT:-8443}:8443"

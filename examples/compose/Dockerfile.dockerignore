@@ -1,0 +1,12 @@
+**
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+!src/**
+!recovery/
+!recovery/backup_delivery.py
+!recovery/encrypted_recovery.py
+!recovery/rootine_recovery.py
+**/__pycache__/
+**/*.py[cod]

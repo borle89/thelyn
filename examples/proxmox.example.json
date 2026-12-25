@@ -1,0 +1,4 @@
+{
+  "url": "https://proxmox.example.invalid:8006",
+  "credential_ref": "proxmox-readonly"
+}

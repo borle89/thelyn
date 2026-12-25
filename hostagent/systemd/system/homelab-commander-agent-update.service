@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply one explicitly staged Thelyn Host Agent update
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homelab-commander-agent/rootine-agent-updater --system-worker
+ExecStopPost=/opt/homelab-commander-agent/rootine-agent-updater --system-recover
+TimeoutStartSec=90
+TimeoutStopSec=45

@@ -1,0 +1,24 @@
+# Optional operator UI, using the same Thelyn image as MCP.
+services:
+  web-ui:
+    image: ${COMMANDER_MCP_IMAGE:?Set Thelyn image reference}
+    entrypoint: ["commander-web-ui"]
+    restart: unless-stopped
+    env_file:
+      - ${COMMANDER_WEB_UI_ENV_FILE:-./web-ui.env}
+    environment:
+      HOMELAB_COMMANDER_RUNNING_IMAGE: ${COMMANDER_MCP_IMAGE:?Set Thelyn image reference}
+      HOMELAB_COMMANDER_INSTALL_HOST_PROFILE: /commander-config/installation-host.json
+      HOMELAB_COMMANDER_POLICY_STATE_DIR: /var/lib/commander/policy
+      HOMELAB_COMMANDER_WEBHOOK_DEFAULT_STATE_DIR: /var/lib/commander/webhooks
+      HOMELAB_COMMANDER_SSH_STATE: ${COMMANDER_SSH_STATE-/var/lib/commander/ssh}
+      HOMELAB_COMMANDER_WEB_HOST: 0.0.0.0
+      HOMELAB_COMMANDER_WEB_PORT: "8080"
+      HOMELAB_COMMANDER_AI_LOCAL_MCP_URL: ${COMMANDER_MCP_LOCAL_URL:-}
+      HOMELAB_COMMANDER_AI_PUBLIC_MCP_URL: ${COMMANDER_MCP_PUBLIC_URL:-}
+      COMMANDER_HTTP_AUTHORITY: ${COMMANDER_HTTP_AUTHORITY:-}
+    volumes:
+      - ${COMMANDER_WEB_UI_CONFIG_DIR:-./config}:/commander-config:ro
+      - commander-state:/var/lib/commander
+volumes:
+  commander-state:

@@ -1,0 +1,39 @@
+# Optional Turnback integration; use with existing operator Web UI overlays.
+# All paths must already exist and be accessible to the existing Commander UID.
+services:
+  web-ui:
+    environment:
+      HOMELAB_COMMANDER_TURNBACK_STATE: /turnback-state
+    volumes:
+      - type: bind
+        source: ${COMMANDER_TURNBACK_STATE_DIR:?Set the persistent Turnback sender state directory}
+        target: /turnback-state
+        bind:
+          create_host_path: false
+  turnback-backup:
+    image: ${COMMANDER_MCP_IMAGE:?Set Commander image reference}
+    entrypoint: ["python3", "-m", "homelab_commander.turnback_scheduler"]
+    restart: unless-stopped
+    environment:
+      HOMELAB_COMMANDER_TURNBACK_STATE: /turnback-state
+      HOMELAB_COMMANDER_TURNBACK_SOURCE: /turnback-source
+      HOMELAB_COMMANDER_TURNBACK_SQLITE: ${COMMANDER_TURNBACK_SQLITE:-[]}
+      HOMELAB_COMMANDER_SSH_STATE: /turnback-ssh
+    volumes:
+      - type: bind
+        source: ${COMMANDER_TURNBACK_STATE_DIR:?Set the persistent Turnback sender state directory}
+        target: /turnback-state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${COMMANDER_TURNBACK_SOURCE_DIR:?Set the consistent exported source directory}
+        target: /turnback-source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${COMMANDER_TURNBACK_SSH_STATE_DIR:?Use the existing Commander managed SSH profile directory}
+        target: /turnback-ssh
+        read_only: true
+        bind:
+          create_host_path: false

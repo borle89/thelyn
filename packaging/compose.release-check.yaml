@@ -1,0 +1,17 @@
+# Optional hourly release discovery. Installs no releases.
+services:
+  mcp:
+    environment:
+      HOMELAB_COMMANDER_RELEASE_CATALOG_DB: /var/lib/commander/releases.db
+      HOMELAB_COMMANDER_RELEASE_CATALOG_URL: ${COMMANDER_RELEASE_CATALOG_URL:?set release list URL}
+      HOMELAB_COMMANDER_RUNNING_IMAGE: ${COMMANDER_MCP_IMAGE:?set COMMANDER_MCP_IMAGE to the running image reference}
+  release-check:
+    image: ${COMMANDER_MCP_IMAGE:?set COMMANDER_MCP_IMAGE to the MCP package reference}
+    entrypoint: ["python", "-m", "homelab_commander.release_check"]
+    init: true
+    restart: unless-stopped
+    environment:
+      HOMELAB_COMMANDER_RELEASE_CATALOG_DB: /var/lib/commander/releases.db
+      HOMELAB_COMMANDER_RELEASE_CATALOG_URL: ${COMMANDER_RELEASE_CATALOG_URL:?set release list URL}
+    volumes:
+      - commander-state:/var/lib/commander

@@ -1,0 +1,38 @@
+{
+  "project": "homelab-commander",
+  "services": {
+    "external": [],
+    "turnback": [
+      "turnback-backup"
+    ],
+    "main": [
+      "web-ui",
+      "mcp"
+    ]
+  },
+  "gateway_service": null,
+  "roots": [
+    "/opt/thelyn"
+  ],
+  "files": [
+    {
+      "root": "/opt/thelyn",
+      "path": "/opt/thelyn/config",
+      "kind": "configuration"
+    },
+    {
+      "root": "/opt/thelyn",
+      "path": "/opt/thelyn/backups",
+      "kind": "backup"
+    }
+  ],
+  "volumes": [
+    {
+      "name": "homelab-commander_commander-state",
+      "kind": "history"
+    }
+  ],
+  "networks": [
+    "homelab-commander_default"
+  ]
+}

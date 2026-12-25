@@ -1,0 +1,9 @@
+# Read the same cache and configuration as the release-check and MCP services.
+services:
+  web-ui:
+    environment:
+      HOMELAB_COMMANDER_RELEASE_CATALOG_DB: /var/lib/commander/releases.db
+      HOMELAB_COMMANDER_RELEASE_CATALOG_URL: ${COMMANDER_RELEASE_CATALOG_URL:?set release list URL}
+      HOMELAB_COMMANDER_RUNNING_IMAGE: ${COMMANDER_MCP_IMAGE:?set COMMANDER_MCP_IMAGE to the running image reference}
+    volumes:
+      - commander-state:/var/lib/commander

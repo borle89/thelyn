@@ -1,0 +1,25 @@
+# Overlay for packaging/compose.mcp.yaml. The outer reverse proxy terminates TLS.
+services:
+  mcp:
+    image: ${COMMANDER_HTTP_IMAGE:?Set the prepared Thelyn HTTP image}
+    stdin_open: false
+    environment:
+      HOMELAB_COMMANDER_RUNNING_IMAGE: ${COMMANDER_HTTP_IMAGE:?Set the prepared Thelyn HTTP image}
+      COMMANDER_HTTP_BIND: "0.0.0.0"
+      COMMANDER_HTTP_PORT: "8080"
+      COMMANDER_HTTP_AUTHORITY: ${COMMANDER_HTTP_AUTHORITY:?Set the hostname seen by HTTP clients}
+      COMMANDER_HTTP_CREDENTIAL_FILE: /run/commander-http/credential
+      COMMANDER_HTTP_OIDC_ISSUER: "${COMMANDER_HTTP_OIDC_ISSUER:-}"
+      COMMANDER_HTTP_OIDC_RESOURCE: "${COMMANDER_HTTP_OIDC_RESOURCE:-}"
+      COMMANDER_HTTP_OIDC_SCOPES: "${COMMANDER_HTTP_OIDC_SCOPES:-}"
+      COMMANDER_HTTP_OIDC_CLIENT_ID: "${COMMANDER_HTTP_OIDC_CLIENT_ID:-}"
+      COMMANDER_HTTP_OIDC_EXECUTE_SCOPE: "${COMMANDER_HTTP_OIDC_EXECUTE_SCOPE:-}"
+    ports:
+      - "${COMMANDER_HTTP_PUBLISH_IP:-127.0.0.1}:${COMMANDER_HTTP_PUBLISH_PORT:-18543}:8080"
+    volumes:
+      - type: bind
+        source: ${COMMANDER_HTTP_CREDENTIAL_FILE:?Set the path to the dedicated HTTP credential file}
+        target: /run/commander-http/credential
+        read_only: true
+        bind:
+          create_host_path: false

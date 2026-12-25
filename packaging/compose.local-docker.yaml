@@ -1,0 +1,14 @@
+services:
+  mcp:
+    environment:
+      HOMELAB_COMMANDER_DOCKER_SOCKET: /run/commander-docker.sock
+      HOMELAB_COMMANDER_COMPOSE_PROJECT: ${COMMANDER_DOCKER_COMPOSE_PROJECT:-}
+      HOMELAB_COMMANDER_COMPOSE_RENDERED: ${COMMANDER_COMPOSE_RENDERED:-}
+    group_add:
+      - "${COMMANDER_LOCAL_DOCKER_GID:?set the Docker socket group ID}"
+    volumes:
+      - type: bind
+        source: ${COMMANDER_LOCAL_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /run/commander-docker.sock
+        bind:
+          create_host_path: false

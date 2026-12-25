@@ -1,0 +1,12 @@
+# Optional alongside compose.turnback.yaml: backup sender writes receipts.
+# The separate outgoing worker listens to the same receipt folder.
+services:
+  turnback-backup:
+    environment:
+      HOMELAB_COMMANDER_TURNBACK_WEBHOOK_RECEIPTS: /turnback-events
+    volumes:
+      - type: bind
+        source: ${COMMANDER_TURNBACK_EVENT_RECEIPTS:?Set backup event receipt directory}
+        target: /turnback-events
+        bind:
+          create_host_path: false

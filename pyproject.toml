@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homelab-commander"
+version = "1.0.0"
+description = "Self-hosted infrastructure administration and MCP core"
+license = {file = "LICENSE"}
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+agent-link = ["aiohttp>=3.12,<4", "cryptography>=44", "websockets>=16,<17"]
+web-oidc = ["PyJWT[crypto]>=2.10.1,<3"]
+web-push = ["pywebpush>=2.0,<3", "cryptography>=44"]
+
+[project.scripts]
+commander-agent-gateway = "homelab_commander.host_client:gateway_main"
+commander-ssh = "homelab_commander.host_client:ssh_main"
+homelab-commander-host-agent = "homelab_commander.host_agent:main"
+homelab-commander-mcp = "homelab_commander.server:main"
+commander-package = "homelab_commander.package_cli:main"
+commander-recovery = "homelab_commander.package_recovery:main"
+commander-webhooks = "homelab_commander.webhooks:main"
+commander-webhook-out = "homelab_commander.platform_webhooks:main"
+commander-web-ui = "homelab_commander.web_ui:main"
+homelab-commander-approve = "homelab_commander.approvals:main"
+homelab-commander-approvald = "homelab_commander.approval_service:main"
+homelab-commander-witness = "homelab_commander.anchor_witness:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

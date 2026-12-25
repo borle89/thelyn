@@ -1,0 +1,21 @@
+# Optional overlay for the independent Turnback host. No Commander service required.
+services:
+  recovery:
+    environment:
+      HOMELAB_COMMANDER_TURNBACK_WEBHOOK_RECEIPTS: /turnback-events
+      HOMELAB_COMMANDER_TURNBACK_WATCHDOG_STATE: /watchdog-state/watchdog.json
+    volumes:
+      - "${TURNBACK_EVENT_RECEIPTS:?Set independent event receipt directory}:/turnback-events"
+      - "${TURNBACK_WATCHDOG_STATE_DIR:?Set independent watchdog state directory}:/watchdog-state:ro"
+  turnback-notifications:
+    image: ${TURNBACK_NOTIFICATION_IMAGE:?Set the verified Commander image containing the standalone webhook worker}
+    restart: unless-stopped
+    entrypoint: ["commander-webhook-out"]
+    environment:
+      HOMELAB_COMMANDER_TURNBACK_WEBHOOK_RECEIPTS: /turnback-events
+      HOMELAB_COMMANDER_WEBHOOK_OUTPUT_CONFIG: /webhook-config/destinations.json
+      HOMELAB_COMMANDER_WEBHOOK_OUTPUT_STATE: /webhook-state/outbox.sqlite3
+    volumes:
+      - "${TURNBACK_EVENT_RECEIPTS:?Set independent event receipt directory}:/turnback-events:ro"
+      - "${TURNBACK_NOTIFICATION_CONFIG_DIR:?Set existing protected webhook configuration directory}:/webhook-config:ro"
+      - "${TURNBACK_NOTIFICATION_STATE_DIR:?Set writable independent webhook state directory}:/webhook-state"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Trigger the Thelyn Host Agent updater for a staged request
+
+[Path]
+PathExists=/var/lib/homelab-commander-agent/update-request.json
+Unit=homelab-commander-agent-update.service
+
+[Install]
+WantedBy=multi-user.target

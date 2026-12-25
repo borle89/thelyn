@@ -1,0 +1,19 @@
+# Optional ingress listener in the same project/image as the stdio MCP.
+services:
+  mcp:
+    environment:
+      HOMELAB_COMMANDER_WEBHOOKS_CONFIG: /webhook-config/routes.json
+    volumes:
+      - ${COMMANDER_WEBHOOK_CONFIG:?Set webhook routes JSON}:/webhook-config/routes.json:ro
+      - ${COMMANDER_WEBHOOK_INBOX_DIRECTORY:?Set webhook inbox directory}:/var/lib/commander-webhooks:ro
+  webhooks:
+    image: ${COMMANDER_MCP_IMAGE:?Set Thelyn image reference}
+    entrypoint: ["commander-webhooks", "--bind", "0.0.0.0"]
+    restart: unless-stopped
+    environment:
+      HOMELAB_COMMANDER_WEBHOOKS_CONFIG: /webhook-config/routes.json
+      HOMELAB_COMMANDER_CREDENTIALS_CONFIG: /credentials/credentials.json
+    volumes:
+      - ${COMMANDER_WEBHOOK_CONFIG:?Set webhook routes JSON}:/webhook-config/routes.json:ro
+      - ${COMMANDER_WEBHOOK_INBOX_DIRECTORY:?Set webhook inbox directory}:/var/lib/commander-webhooks
+      - ${COMMANDER_CONFIG_DIR:-./config}:/credentials:ro

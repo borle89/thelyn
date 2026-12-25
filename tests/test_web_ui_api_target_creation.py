@@ -1,0 +1,131 @@
+"""Operator-only creation of an API target through the real HTTP entry point."""
+import base64
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from urllib.parse import urlencode
+
+from homelab_commander.fritz_provider import ENV as FRITZ_CONFIG, fritz_operations
+from homelab_commander.web_target_headers import TargetHeaderEditor
+from homelab_commander.web_ui import OperatorAuth, make_server
+
+
+class WebTargetCreationTest(unittest.TestCase):
+    def test_create_rest_and_mcp_targets_preserves_existing_entries(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            rest, mcp, key = [folder / p for p in ("rest.json", "mcp.json", "operator.txt")]
+            existing = {"existing": {"url": "https://existing.invalid",
+                        "resources": {"status": {"method": "GET", "path": "/status"}}}}
+            rest.write_text(json.dumps(existing), encoding="utf-8")
+            mcp.write_text("{}", encoding="utf-8")
+            key.write_text("test-only-key", encoding="utf-8")
+            operator = OperatorAuth(key)
+            editor = TargetHeaderEditor({"HOMELAB_COMMANDER_REST_CONFIG": str(rest),
+                                         "HOMELAB_COMMANDER_EXTERNAL_MCP_CONFIG": str(mcp)})
+            with make_server("127.0.0.1", 0, {"operations": []}, operator=operator, editor=editor) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                def request(method, fields=None, login=True):
+                    from contextlib import closing
+                    with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=3)) as client:
+                        headers = {}
+                        if login:
+                            headers["Authorization"] = "Basic " + base64.b64encode(b"operator:test-only-key").decode()
+                        if fields is not None:
+                            headers["Content-Type"] = "application/x-www-form-urlencoded"
+                        client.request(method, "/operator/headers",
+                                       urlencode(fields) if fields is not None else None, headers)
+                        response = client.getresponse()
+                        return response.status, response.read()
+                try:
+                    landing = request("GET")[1]
+                    self.assertIn(b"REST setup", landing)
+                    self.assertIn(b'name="viewport"', landing)
+                    self.assertIn(b'placeholder="X-API-KEY"', landing)
+                    form = {"intent":"create", "kind":"rest", "target":"stirling-rest",
+                            "url":"https://pdf.invalid", "auth":"api_key", "credential_ref":"stirling",
+                            "resources":json.dumps({"health":{"method":"GET","path":"/api/v1/info/health"}}),
+                            "csrf":operator.csrf, "api_key_header":"X-Tenant-Key"}
+                    self.assertEqual(request("POST", form, login=False)[0], 401)
+                    self.assertEqual(request("POST", dict(form, csrf="wrong"))[0], 403)
+                    self.assertEqual(request("POST", dict(form, url="file:///tmp/evil"))[0], 400)
+                    self.assertEqual(json.loads(rest.read_text()), existing)
+                    self.assertEqual(request("POST", dict(form, auth="Bearer"))[0], 400)
+                    self.assertEqual(request("POST", form)[0], 303)
+                    self.assertEqual(json.loads(rest.read_text())["existing"], existing["existing"])
+                    self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["credential_ref"], "stirling")
+                    self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["api_key_header"], "X-Tenant-Key")
+                    self.assertEqual(request("POST", form)[0], 409)
+                    mcp_form = {k:v for k,v in form.items() if k != "resources"}
+                    self.assertEqual(request("POST", dict(mcp_form, kind="mcp", target="pdf",
+                                                        url="https://pdf.invalid/mcp", api_key_header=""))[0], 303)
+                    self.assertEqual(json.loads(mcp.read_text())["pdf"]["auth"], "api_key")
+                    self.assertNotIn("api_key_header", json.loads(mcp.read_text())["pdf"])
+                    page = request("GET")[1]
+                    self.assertIn(b"stirling-rest", page)
+                    self.assertNotIn(b"test-only-key", page)
+                finally:
+                    server.shutdown()
+                    thread.join(3)
+
+    def test_create_fritz_targets_through_the_existing_operator_session(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            target_map, key = folder / "fritz.json", folder / "operator.txt"
+            target_map.write_text("{}", encoding="utf-8")
+            target_map.chmod(0o600)
+            key.write_text("test-only-key", encoding="utf-8")
+            env = {FRITZ_CONFIG: str(target_map)}
+            operator = OperatorAuth(key)
+            editor = TargetHeaderEditor(env)
+            with make_server("127.0.0.1", 0, {"operations": []}, operator=operator, editor=editor) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+
+                def request(method="GET", path="/operator/headers", form=None, login=True):
+                    from contextlib import closing
+                    with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=3)) as client:
+                        headers = {}
+                        if login:
+                            headers["Authorization"] = "Basic " + base64.b64encode(b"operator:test-only-key").decode()
+                        if form is not None:
+                            headers["Content-Type"] = "application/x-www-form-urlencoded"
+                        client.request(method, path, urlencode(form) if form is not None else None, headers)
+                        resp = client.getresponse()
+                        return resp.status, resp.getheader("Location"), resp.read()
+
+                try:
+                    code, _, landing = request()
+                    self.assertEqual(code, 200)
+                    self.assertIn(b"Add FRITZ!Box (TR-064)", landing)
+                    self.assertNotIn(b'type="password"', landing)
+                    fields = {"intent": "create", "kind": "fritz", "target": "mesh-master",
+                              "url": "http://192.0.2.1:49000", "username": "commander",
+                              "credential_ref": "stored-fritz-access", "csrf": operator.csrf}
+                    self.assertEqual(request("POST", form=fields, login=False)[0], 401)
+                    self.assertEqual(request("POST", form=dict(fields, csrf="wrong"))[0], 403)
+                    self.assertEqual(request("POST", form=dict(fields, url="http://user:secret@192.0.2.1:49000"))[0], 400)
+                    self.assertEqual(request("POST", form=dict(fields, password="must-not-save"))[0], 400)
+                    self.assertEqual(target_map.read_text(), "{}")
+                    code, location, _ = request("POST", form=fields)
+                    self.assertEqual(code, 303)
+                    code, _, saved = request(path=location)
+                    self.assertEqual(code, 200)
+                    self.assertIn(b"Restart the Thelyn Core", saved)
+                    self.assertNotIn(b"stored-fritz-access", saved)
+                    self.assertEqual(request("POST", form=fields)[0], 409)
+                    self.assertEqual(request("POST", form=dict(fields, target="mesh-client",
+                                                               url="http://192.0.2.2:49000"))[0], 303)
+                    self.assertEqual(target_map.stat().st_mode & 0o777, 0o600)
+                    config = json.loads(target_map.read_text())
+                    self.assertEqual(config["mesh-client"]["credential_ref"], config["mesh-master"]["credential_ref"])
+                    operations = fritz_operations(env)  # This is the Core's real config loader.
+                    mesh = next(op for op in operations["read"] if op[0] == "mesh")
+                    self.assertEqual(mesh[3]["target"]["enum"], ["mesh-client", "mesh-master"])
+                finally:
+                    server.shutdown()
+                    thread.join(3)

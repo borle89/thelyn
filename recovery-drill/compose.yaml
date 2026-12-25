@@ -1,0 +1,17 @@
+services:
+  synthetic-commander:
+    image: ${DRILL_IMAGE:?select the CI fixture image}
+    command: ["${DRILL_MODE:?select old or fresh mode}"]
+    network_mode: none
+    volumes:
+      - state:/state
+    healthcheck:
+      test: ["CMD", "python3", "/usr/local/lib/recovery_drill_fixture.py", "check"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+
+volumes:
+  state:
+    external: true
+    name: ${DRILL_STATE:?select the CI fixture volume}

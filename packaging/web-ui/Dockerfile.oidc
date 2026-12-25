@@ -1,0 +1,6 @@
+# Build only when the native web UI should offer OIDC.
+ARG COMMANDER_BASE_IMAGE
+FROM ${COMMANDER_BASE_IMAGE}
+USER 0:0
+RUN python -m pip install --no-cache-dir 'homelab-commander[web-oidc]'
+USER 10001:10001

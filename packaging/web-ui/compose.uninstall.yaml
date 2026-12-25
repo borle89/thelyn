@@ -1,0 +1,17 @@
+# Mount only the deployment-owner request mailbox as writable, never the Docker socket.
+services:
+  web-ui:
+    environment:
+      HOMELAB_COMMANDER_UNINSTALL_STATE: /uninstall-owner
+    volumes:
+      - type: bind
+        source: ${COMMANDER_UNINSTALL_STATE_DIR:?Set the independent uninstall owner directory}
+        target: /uninstall-owner
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${COMMANDER_UNINSTALL_STATE_DIR:?Set the independent uninstall owner directory}/requests
+        target: /uninstall-owner/requests
+        bind:
+          create_host_path: false

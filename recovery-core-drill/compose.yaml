@@ -1,0 +1,13 @@
+services:
+  mcp:
+    network_mode: none
+    volumes:
+      - fixture-config:/config:ro
+  webhook-out:
+    network_mode: none
+    volumes:
+      - fixture-config:/config:ro
+volumes:
+  fixture-config:
+    external: true
+    name: ${DRILL_CONFIG_VOLUME:?select a disposable config volume}

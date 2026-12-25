@@ -1,0 +1,35 @@
+# Include with compose.mcp.yaml and the Web UI operator/bootstrap overlays.
+# The same dedicated profile directory is mounted writable by the Web UI and
+# the one-shot initializer, and read-only by Core. No other state is shared.
+services:
+  api-target-profiles:
+    image: ${COMMANDER_MCP_IMAGE:?Set Thelyn image reference}
+    entrypoint: ["python", "-c", "import os; from homelab_commander.web_target_headers import seed_api_profiles; seed_api_profiles(os.environ)"]
+    restart: "no"
+    environment:
+      HOMELAB_COMMANDER_TARGET_PROFILES_DIR: /commander-target-profiles
+    volumes:
+      - type: bind
+        source: ${COMMANDER_WEB_UI_TARGET_PROFILES_DIR:?Set the dedicated writable profile directory}
+        target: /commander-target-profiles
+        bind:
+          create_host_path: false
+  mcp:
+    depends_on:
+      api-target-profiles:
+        condition: service_completed_successfully
+    environment:
+      HOMELAB_COMMANDER_TARGET_PROFILES_DIR: /commander-target-profiles
+      HOMELAB_COMMANDER_REST_CONFIG: /commander-target-profiles/rest.json
+      HOMELAB_COMMANDER_EXTERNAL_MCP_CONFIG: /commander-target-profiles/mcp.json
+    volumes:
+      - type: bind
+        source: ${COMMANDER_WEB_UI_TARGET_PROFILES_DIR:?Set the dedicated writable profile directory}
+        target: /commander-target-profiles
+        read_only: true
+        bind:
+          create_host_path: false
+  web-ui:
+    depends_on:
+      api-target-profiles:
+        condition: service_completed_successfully

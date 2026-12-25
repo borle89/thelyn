@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "identities": {
+    "example-client": { "tools": ["commander_info"] }
+  }
+}

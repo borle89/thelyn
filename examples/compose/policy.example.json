@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "identities": {
+    "local-compose": { "tools": ["commander_info", "proxmox_list_guests"] }
+  }
+}

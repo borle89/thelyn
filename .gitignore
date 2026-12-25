@@ -1,0 +1,13 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+# Never commit credentials or local runtime configuration
+*.env
+.env*
+!/.env.example
+*.key
+*.pem
+/config.json
+/commander.json

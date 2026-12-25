@@ -1,0 +1,13 @@
+# Apply to the core Compose project, not the web project. Use the same
+# existing host file from compose.audit.yaml (that mount is read-only).
+services:
+  mcp:
+    environment:
+      HOMELAB_COMMANDER_AUDIT_STDERR: ""
+      HOMELAB_COMMANDER_AUDIT_FILE: /var/lib/commander/web-audit.jsonl
+    volumes:
+      - type: bind
+        source: ${COMMANDER_WEB_UI_AUDIT_FILE:?Set the path to the existing Commander audit file}
+        target: /var/lib/commander/web-audit.jsonl
+        bind:
+          create_host_path: false

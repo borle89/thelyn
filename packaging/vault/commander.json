@@ -1,0 +1,18 @@
+{
+  "api_addr": "https://vault:8200",
+  "cluster_addr": "https://vault:8201",
+  "disable_mlock": true,
+  "storage": {
+    "raft": {
+      "path": "/openbao/file",
+      "node_id": "commander-vault"
+    }
+  },
+  "listener": {
+    "tcp": {
+      "address": "0.0.0.0:8200",
+      "tls_cert_file": "/openbao/tls/server.pem",
+      "tls_key_file": "/openbao/tls/server-key.pem"
+    }
+  }
+}

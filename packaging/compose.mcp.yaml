@@ -1,0 +1,51 @@
+name: homelab-commander
+services:
+  mcp:
+    image: ${COMMANDER_MCP_IMAGE:?set COMMANDER_MCP_IMAGE to the MCP package reference}
+    init: true
+    stdin_open: true
+    tty: false
+    environment:
+      HOMELAB_COMMANDER_RUNNING_IMAGE: ${COMMANDER_MCP_IMAGE:?set COMMANDER_MCP_IMAGE to the MCP package reference}
+      HOMELAB_COMMANDER_INSTALL_HOST_PROFILE: /config/installation-host.json
+      HOMELAB_COMMANDER_POLICY_STATE_DIR: /var/lib/commander/policy
+      HOMELAB_COMMANDER_AUDIT_FILE: /var/lib/commander/audit.jsonl
+      HOMELAB_COMMANDER_TRIAGE_STATE: /var/lib/commander/triage.sqlite
+      HOMELAB_COMMANDER_WEBHOOK_DEFAULT_STATE_DIR: /var/lib/commander/webhooks
+      HOMELAB_COMMANDER_TRIAGE_DNS_CONFIG: ${COMMANDER_TRIAGE_DNS_CONFIG:-}
+      HOMELAB_COMMANDER_SSH_STATE: ${COMMANDER_SSH_STATE-/var/lib/commander/ssh}
+      HOMELAB_COMMANDER_PROXMOX_CONFIG: ${COMMANDER_PROXMOX_CONFIG-/config/proxmox.json}
+      HOMELAB_COMMANDER_PROXMOX_TARGETS_CONFIG: ${COMMANDER_PROXMOX_TARGETS_CONFIG:-}
+      HOMELAB_COMMANDER_DOCKER_TARGETS_CONFIG: ${COMMANDER_DOCKER_TARGETS_CONFIG:-}
+      HOMELAB_COMMANDER_GITEA_TARGETS_CONFIG: ${COMMANDER_GITEA_TARGETS_CONFIG:-}
+      HOMELAB_COMMANDER_CREDENTIALS_CONFIG: /config/credentials.json
+      HOMELAB_COMMANDER_GITEA_URL: ${COMMANDER_GITEA_URL:-}
+      HOMELAB_COMMANDER_GITEA_CREDENTIAL_REF: ${COMMANDER_GITEA_CREDENTIAL_REF:-}
+    volumes:
+      - type: bind
+        source: ${COMMANDER_CONFIG_DIR:?set COMMANDER_CONFIG_DIR to the existing config directory}
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+      - commander-state:/var/lib/commander
+  webhook-out:
+    image: ${COMMANDER_MCP_IMAGE:?set COMMANDER_MCP_IMAGE to the MCP package reference}
+    entrypoint: ["python3", "-m", "homelab_commander.webhook_defaults"]
+    restart: unless-stopped
+    environment:
+      HOMELAB_COMMANDER_WEBHOOK_DEFAULT_STATE_DIR: /var/lib/commander/webhooks
+      HOMELAB_COMMANDER_POLICY_STATE_DIR: /var/lib/commander/policy
+      HOMELAB_COMMANDER_APPROVAL_TRANSITION_DB: /var/lib/commander/policy/approvals.sqlite3
+      HOMELAB_COMMANDER_TRIAGE_STATE: /var/lib/commander/triage.sqlite
+      HOMELAB_COMMANDER_CREDENTIALS_CONFIG: /config/credentials.json
+    volumes:
+      - type: bind
+        source: ${COMMANDER_CONFIG_DIR:?set COMMANDER_CONFIG_DIR to the existing config directory}
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+      - commander-state:/var/lib/commander
+volumes:
+  commander-state:

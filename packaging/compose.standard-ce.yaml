@@ -1,0 +1,28 @@
+# Fresh combined CE deployment. Use after the shipped Core, HTTP, Web,
+# bootstrap, profile and History manifests. Existing deployments are unchanged.
+services:
+  mcp:
+    restart: unless-stopped
+    environment:
+      HOMELAB_COMMANDER_WEB_CORE_SOCKET: /var/lib/commander/web-core.sock
+      HOMELAB_COMMANDER_AUDIT_FILE: /var/lib/commander/history/audit.jsonl
+    volumes:
+      - history-state:/var/lib/commander/history
+  web-ui:
+    depends_on:
+      mcp:
+        condition: service_started
+    environment:
+      HOMELAB_COMMANDER_WEB_CORE_SOCKET: /var/lib/commander/web-core.sock
+      HOMELAB_COMMANDER_AUDIT_FILE: /var/lib/commander/history/audit.jsonl
+      HOMELAB_COMMANDER_AUDIT_STDERR: ""
+      HOMELAB_COMMANDER_CREDENTIALS_CONFIG: /commander-config/credentials.json
+    volumes:
+      - history-state:/var/lib/commander/history
+  history:
+    volumes:
+      - history-state:/var/lib/commander/history
+volumes:
+  # On a fresh install, History and its audit source can be retained separately
+  # when the existing ownership worker removes the rest of the deployment.
+  history-state:

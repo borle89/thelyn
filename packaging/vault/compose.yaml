@@ -1,0 +1,13 @@
+# Optional service; add this file to the same Compose project as Thelyn.
+services:
+  vault:
+    image: ${COMMANDER_VAULT_IMAGE:?Set the OpenBao image reference}
+    command: ["server"]
+    restart: unless-stopped
+    volumes:
+      - ${COMMANDER_VAULT_CONFIG_DIR:-./vault}/commander.json:/openbao/config/commander.json:ro
+      - ${COMMANDER_VAULT_CONFIG_DIR:-./vault}/tls:/openbao/tls:ro
+      - commander-vault-data:/openbao/file
+
+volumes:
+  commander-vault-data:

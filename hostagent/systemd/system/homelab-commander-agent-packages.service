@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply one explicitly staged host package job
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homelab-commander-agent/rootine-agent-updater --system-packages
+TimeoutStartSec=30min
