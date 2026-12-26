@@ -145,6 +145,7 @@ textarea:focus-visible, select:focus-visible { outline:2px solid #007b69; outlin
 #primary-navigation .nav-children a[href="/operator/system/uninstall"][aria-current="page"] { color:#b42318; background:#fff1f0; }
 .danger-zone { border:2px solid #b42318; border-radius:.6rem; padding:1rem; }
 .danger-zone h2 { color:#b42318; }
+.login-error { color:#b42318; font-weight:650; }
 button.danger-button:not(.mobile-nav-control) { background:#b42318; border-color:#b42318; color:white; }
 dialog.uninstall-confirm { position:relative; margin:1rem auto; max-width:min(38rem,95%); color:var(--ink); background:var(--panel,#fff); }
 
@@ -258,6 +259,7 @@ STYLE_OVERHAUL += """
 :root[data-theme="dark"] .badge, :root[data-theme="dark"] .agent-grid .offline { background:#283943; }
 :root[data-theme="dark"] .agent-grid thead th { background:#22323b; }
 :root[data-theme="dark"] .danger-zone { border-color:#e68780; }
+:root[data-theme="dark"] .login-error { color:#ffb4ad; }
 :root[data-theme="dark"] .danger-zone h2,
 :root[data-theme="dark"] #primary-navigation .nav-children a[href="/operator/system/uninstall"],
 :root[data-theme="dark"] a.danger-link { color:#ffb4ad; }

@@ -1385,15 +1385,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 if self._operator_valid():
                     self._send(303, "text/plain", b"", location="/")
                     return
-                form = ('<form method="post" action="/login">'
-                        f'<input type="hidden" name="csrf" value="{escape(operator.setup_csrf)}">'
-                        f'<p><label>{_t("Username", "Benutzername")} <input name="username" autocomplete="username" required></label></p>'
-                        f'<p><label>{_t("Password", "Passwort")} <input type="password" name="password" autocomplete="current-password" required></label></p>'
-                        f'<p><label class="remember-session"><input type="checkbox" name="remember" value="1"><span>{_t("Remember me", "Angemeldet bleiben")}</span></label></p>'
-                        f'<button type="submit">{_t("Sign in", "Anmelden")}</button></form>')
-                if oidc_linked():
-                    form += f'<p><a href="/oidc/login">{_t("Sign in with Pocket ID", "Mit Pocket ID anmelden")}</a></p>'
-                self._send(200, "text/html; charset=utf-8", _subpage(_t("Sign in", "Anmelden"), form).encode())
+                self._local_login_page()
                 return
             if oidc is not None and path in {"/oidc/login", "/oidc/callback", "/oidc/session"}:
                 self._oidc_get(path, url.query)
@@ -1895,13 +1887,28 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 raise ValueError
             return {k: v[0] for k, v in values.items()}
 
+        def _local_login_page(self, *, invalid_credentials=False):
+            form = ('<form method="post" action="/login">'
+                    f'<input type="hidden" name="csrf" value="{escape(operator.setup_csrf)}">'
+                    f'<p><label>{_t("Username", "Benutzername")} <input name="username" autocomplete="username" required></label></p>'
+                    f'<p><label>{_t("Password", "Passwort")} <input type="password" name="password" autocomplete="current-password" required></label></p>'
+                    f'<p><label class="remember-session"><input type="checkbox" name="remember" value="1"><span>{_t("Remember me", "Angemeldet bleiben")}</span></label></p>'
+                    f'<button type="submit">{_t("Sign in", "Anmelden")}</button></form>')
+            if oidc_linked():
+                form += f'<p><a href="/oidc/login">{_t("Sign in with Pocket ID", "Mit Pocket ID anmelden")}</a></p>'
+            if invalid_credentials:
+                form = (f'<p class="login-error" role="alert">{_t("Incorrect username or password.", "Benutzername oder Passwort falsch.")}</p>' + form)
+            self._send(403 if invalid_credentials else 200, "text/html; charset=utf-8", _subpage(_t("Sign in", "Anmelden"), form).encode())
+
         def _local_login(self):
             try:
                 values = self._local_form(fields=("csrf", "username", "password"), optional=("remember",))
                 if (not compare_digest(values["csrf"].encode(), operator.setup_csrf.encode())
-                        or values.get("remember", "0") not in {"0", "1"}
-                        or not bootstrap.verify_operator(values["password"], values["username"])):
+                        or values.get("remember", "0") not in {"0", "1"}):
                     self.send_error(403)
+                    return
+                if not bootstrap.verify_operator(values["password"], values["username"]):
+                    self._local_login_page(invalid_credentials=True)
                     return
             except (ValueError, UnicodeError, OSError, WebBootstrapError):
                 self.send_error(403)

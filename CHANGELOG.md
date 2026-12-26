@@ -2,6 +2,12 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.0.1 — 2026-12-26
+
+### Fixed
+
+- Local sign-in now keeps the login form visible and shows a red, localized error message above the fields when the username or password is incorrect. Authentication behaviour is unchanged.
+
 ## 1.0.0 — initial Community release
 
 - Self-hosted Web interface and authenticated MCP for infrastructure operations.

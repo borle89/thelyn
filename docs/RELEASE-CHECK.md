@@ -1,6 +1,6 @@
 # Release discovery
 
-Thelyn Community 1.0.0 has a distribution-defined public release catalog
+Thelyn Community 1.0.1 has a distribution-defined public release catalog
 for both Core and Agent releases. The shared gateway uses that catalog
 when present. A standalone installation reads the same distribution source;
 the existing environment catalog URL does not override it. The selected

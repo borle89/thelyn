@@ -18,8 +18,8 @@ your selected channel and platform.
 The Core and its network service are distributed as versioned package
 images under the Thelyn GitHub Container Registry namespace:
 
-- `ghcr.io/borle89/thelyn:v1.0.0` (Core/stdio).
-- `ghcr.io/borle89/thelyn:v1.0.0-https` (HTTP MCP and Web service).
+- `ghcr.io/borle89/thelyn:v1.0.1` (Core/stdio).
+- `ghcr.io/borle89/thelyn:v1.0.1-https` (HTTP MCP and Web service).
 
 Use the corresponding published release's verified immutable digests.
 During private acceptance, obtain repository and package access separately;
