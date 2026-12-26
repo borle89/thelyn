@@ -4,7 +4,7 @@ This walkthrough installs **Thelyn Community** on a fresh Linux Docker host.
 It starts the Core with its HTTP MCP endpoint, the Web UI, shared API target
 profiles, the persistent History collector and the outgoing webhook worker in
 one Compose project. The browser and MCP see the same Core, Policy, targets and
-audit data. A public image is not required for the source-build route.
+audit data. Choose the published GHCR images (recommended on Linux amd64) or build from source.
 
 ## Compose environment template
 
@@ -29,24 +29,66 @@ docker info
 docker compose version
 ```
 
-Obtain the trusted release source at a fixed tag or commit before running
-the remaining commands from its root. Source builds require internet access
-for the base images and dependencies. You do not need an AI provider
-account, Tailscale, a public domain, or a separately installed vault.
+Git and internet access are required to obtain the release source. Install curl and OpenSSL for the verification commands below. You do not need an AI provider account, Tailscale, a public domain, a registry login, or a separately installed vault.
 
-## 2. Build and install the standard CE stack
+<a id="2-build-and-install-the-standard-ce-stack"></a>
 
-For a disposable Docker host that you want to manage as your first target:
+## 2. Install the standard CE stack
+
+### Verify the published release
+
+For [v1.0.1](https://github.com/borle89/thelyn/releases/tag/v1.0.1), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.0.1/VERIFY.md). Stop if any command fails.
+
+```sh
+(
+set -e
+mkdir thelyn-release-1.0.1
+cd thelyn-release-1.0.1
+for asset in release-ed25519.pub.pem SHA256SUMS SHA256SUMS.sig \
+  release-evidence.json core.spdx.json http.spdx.json VERIFY.md; do
+  curl -fsSLo "$asset" \
+    "https://github.com/borle89/thelyn/releases/download/v1.0.1/$asset"
+done
+test "$(openssl pkey -pubin -in release-ed25519.pub.pem -outform DER | sha256sum | cut -d' ' -f1)" = a7760e084001d7a5160c9dec46ce10fc8239ef367c4f5af8871a226f5aa59288
+openssl pkeyutl -verify -pubin -inkey release-ed25519.pub.pem \
+  -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum -c SHA256SUMS
+)
+```
+
+The signed manifest binds the release to its source commit, the two image digests, and SBOMs. For later versions, use the matching release and its own verification instructions and references.
+
+### Install from GHCR (recommended)
+
+On Linux amd64, use both matching verified images. They are public and downloaded without registry credentials. This example connects the installation host as the first Docker target.
+
+```sh
+(
+set -e
+git clone --branch v1.0.1 --depth 1 https://github.com/borle89/thelyn.git
+cd thelyn
+test "$(git rev-parse HEAD)" = 3fc98f539e76f5a0ccf7febf74b0d4a18630e16f
+
+CORE=ghcr.io/borle89/thelyn@sha256:3ab8188c4da2f17fd4437bb4560331b472bcfe16e2136cc1345bb4eca24a1906
+HTTP=ghcr.io/borle89/thelyn@sha256:8ae74fd50a9f461a11a3a86afc5697e749d2651b6040a0a08980401c0b2ab528
+sudo docker pull "$CORE"
+sudo docker pull "$HTTP"
+sudo python3 scripts/install_ce.py /opt/thelyn \
+  --core-image "$CORE" --http-image "$HTTP" --local-docker
+)
+```
+
+### Build from source
+
+If you prefer to build locally, obtain a trusted fixed source tag or commit, enter the checkout and run:
 
 ```sh
 sudo python3 scripts/install_ce.py /opt/thelyn --local-docker
 ```
 
-This one command performs the following existing deployment steps:
+Source builds require internet access for base images and dependencies. Both installation routes perform the same deployment steps:
 
-- Builds the packaged Core and its matching HTTP image locally from
-  this source. The generated Compose environment records the versioned local
-  image references.
+- Uses the two previously pulled immutable image references, or builds Core and HTTP locally when no image arguments are supplied. The generated Compose environment records the selected references.
 - Creates the dedicated installation directory, empty protected credential
   map, protected infrastructure credential, Web operator state and API profile
   directories; records the installation OS for InfraScan.
@@ -154,9 +196,7 @@ or separate stdio process is required.
    separately configured target after adding it.
 
 The [operator guide](CE-USER-GUIDE.md) explains the remaining target types,
-such as SSH, APIs and optional Host Agent enrolment. Host Agent release
-artifacts and its gateway must be prepared for those paths; this source
-quickstart does not invent a public Agent release identity.
+such as SSH, APIs and optional Host Agent enrolment. The [Host Agent v0.2.0 release](https://github.com/borle89/thelyn/releases/tag/host-agent-v0.2.0) is independently versioned; follow the operator guide for gateway setup and enrolment.
 
 ## InfraScan installation and enrolled profiles
 
@@ -193,17 +233,8 @@ persistent operator, Core and History data. Do not use `down -v` if you want
 to keep them. The separate complete uninstall action uses the existing
 owner worker and reports its selected data and retention options.
 
-## Using a verified public CE image when one is available
+<a id="using-a-verified-public-ce-image-when-one-is-available"></a>
 
-An official public source archive can use the same source-build command.
-When the project owner publishes and verifies an exact matching Core/HTTP
-image pair, pull both immutable digest references and verify their signed
-release evidence before using the same installer with the two
-`--core-image` and `--http-image` options. Both must already exist locally.
-The installer does not choose a registry, invent a release identity, pull
-unverified images or publish anything. Keep the existing deployment data
-when updating rather than reinstalling over it.
+## Published images and later versions
 
-A real fresh-machine public registry pull, startup and first managed-target
-workflow must be verified before an official release; source-build success
-alone does not establish that public distribution acceptance.
+Use the [container release guide](CONTAINER-RELEASE.md) and [release evidence](RELEASE-EVIDENCE.md) to select the matching verified image pair for your version and platform. Keep existing deployment data when updating rather than reinstalling over it.

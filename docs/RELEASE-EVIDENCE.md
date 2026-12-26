@@ -29,6 +29,6 @@ Replace the example references with the published values. Verify the associated 
 
 ## Current availability
 
-This document describes the evidence to accompany official release artifacts. It does not assert that a public image, signature, SBOM, or acceptance report already exists. Generate the SBOMs and reports against the exact final built artifacts and include them in the matching release; never substitute an SBOM generated from a different build.
+The [published v1.0.1 release](https://github.com/borle89/thelyn/releases/tag/v1.0.1) includes the Ed25519 public key, signed SHA-256 checksum manifest, matching container SBOMs, release evidence and exact verification instructions. Follow the [quickstart verification steps](QUICKSTART.md#verify-the-published-release) before installing that image pair. For later releases, verify the corresponding artifacts rather than reusing evidence from a different build.
 
 See [container release acceptance](CONTAINER-RELEASE.md#public-release-acceptance) and the [changelog](../CHANGELOG.md).

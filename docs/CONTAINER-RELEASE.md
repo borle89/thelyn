@@ -2,18 +2,7 @@
 
 ## Choose a supported release source
 
-Before public distribution is available, the documented source-build
-installation in the [Quickstart](QUICKSTART.md) is the way to evaluate a
-candidate. Do not use a private build or a floating image tag as proof of
-an official public release.
-
-A public CE release will have an explicit repository and registry
-identity, a release version, verified image and Agent artifacts and
-published installation instructions. The public source identifies the
-versioned images and their immutable digests; the release must include
-the applicable signature verification instructions. There is no moving
-`latest` tag requirement. Use only a release that you can verify for
-your selected channel and platform.
+Thelyn Community is publicly distributed through GitHub Releases and GitHub Container Registry. Use the matching verified release for your platform. You can also build from a trusted source checkout using the [Quickstart](QUICKSTART.md#build-from-source).
 
 The Core and its network service are distributed as versioned package
 images under the Thelyn GitHub Container Registry namespace:
@@ -22,15 +11,12 @@ images under the Thelyn GitHub Container Registry namespace:
 - `ghcr.io/borle89/thelyn:v1.0.1-https` (HTTP MCP and Web service).
 
 Use the corresponding published release's verified immutable digests.
-During private acceptance, obtain repository and package access separately;
-once the package is public, anonymous downloads are supported. A tag alone
-is not a verification result.
+The published v1.0.1 images support Linux amd64; anonymous downloads are supported. A tag alone is not a verification result.
 
 For an image-only standard installation, pull each release image by its
-published digest, check the release signature and checksum evidence, and
-ensure the local versioned tags refer to the verified images. Then use the
+published digest after checking the release signature and checksum evidence. Then use the
 same source checkout's installer with `--core-image` and `--http-image`
-and a fresh deployment directory as described by `scripts/install_ce.py --help`.
+and a fresh deployment directory as described by the [GHCR quickstart](QUICKSTART.md#install-from-ghcr-recommended).
 The two image references must belong to the same release. Existing deployments
 must follow their update and recovery instructions, not the fresh installer.
 

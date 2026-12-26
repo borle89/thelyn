@@ -28,11 +28,35 @@ These screenshots show a fresh example installation, not production infrastructu
 
 ## New to Thelyn?
 
-Start with the [Docker Compose quickstart](docs/QUICKSTART.md). It installs the combined Web UI, authenticated MCP and shared operator state on a supported Docker host, then guides you to your first browser login and a connected target. You do not need Docker, Proxmox, and SSH targets all at once.
+### Install from GitHub Container Registry (recommended)
 
-Read the [page-by-page CE operator guide](docs/CE-USER-GUIDE.md) for user workflows, and [AI client connections](docs/CE-AI-CLIENTS.md) to connect supported clients.
+Install **Thelyn Community v1.0.1** on a fresh Linux amd64 host with Git, Python 3.11+, Docker Engine, Docker Compose and sudo/root access. The official images are public: no GitHub account, registry login or local image build is needed.
 
-You need a Linux machine with Docker and Compose, plus access to the source code. The quickstart builds the image from your checkout. For a published release, use its verified matching Core and HTTP container images instead of building locally. See [container releases](docs/CONTAINER-RELEASE.md) for image references and [release evidence](docs/RELEASE-EVIDENCE.md) for verification. The source-build route does not require a separate package-registry login.
+First [verify the signed release evidence](docs/QUICKSTART.md#verify-the-published-release). Then run the following commands on your installation host (stop if any command fails):
+
+```sh
+(
+set -e
+git clone --branch v1.0.1 --depth 1 https://github.com/borle89/thelyn.git
+cd thelyn
+test "$(git rev-parse HEAD)" = 3fc98f539e76f5a0ccf7febf74b0d4a18630e16f
+
+CORE=ghcr.io/borle89/thelyn@sha256:3ab8188c4da2f17fd4437bb4560331b472bcfe16e2136cc1345bb4eca24a1906
+HTTP=ghcr.io/borle89/thelyn@sha256:8ae74fd50a9f461a11a3a86afc5697e749d2651b6040a0a08980401c0b2ab528
+sudo docker pull "$CORE"
+sudo docker pull "$HTTP"
+sudo python3 scripts/install_ce.py /opt/thelyn \
+  --core-image "$CORE" --http-image "$HTTP" --local-docker
+)
+```
+
+The installer starts the Web UI, authenticated MCP and persistent services, verifies readiness and prints a one-time setup password in your terminal. Open [http://127.0.0.1:18544/setup](http://127.0.0.1:18544/setup) on the host. For a browser on another device, follow the [SSH tunnel instructions](docs/QUICKSTART.md#3-generate-a-one-time-password-and-sign-in) or configure [HTTPS](docs/HTTPS.md).
+
+`--local-docker` connects the installation host as your first Docker target and gives Core access to its Docker daemon. Omit it if you only want to connect remote targets. This is a fresh installation; follow the existing update workflow for an installed instance.
+
+### Build from source instead
+
+Prefer to build locally, or are you evaluating source changes? The [source-build quickstart](docs/QUICKSTART.md#build-from-source) uses the same installer without the image arguments. See the [CE operator guide](docs/CE-USER-GUIDE.md) for the interface and [AI client connections](docs/CE-AI-CLIENTS.md) for supported assistants.
 
 ## Choose how to connect
 
