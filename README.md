@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/thelyn-logo-en-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/thelyn-logo-en.png">
+    <img alt="Thelyn — Infrastructure Operations" src="assets/brand/thelyn-logo-en.png" width="360">
+  </picture>
+</p>
+
 # Thelyn Community
 
 **Infrastructure Operations**
