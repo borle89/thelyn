@@ -78,6 +78,12 @@ See [hourly release checks for Thelyn and Host Agents](docs/RELEASE-CHECK.md).
 - [Contributing and support](CONTRIBUTING.md)
 - [Release evidence, signatures and SBOMs](docs/RELEASE-EVIDENCE.md)
 
+## Support Thelyn
+
+If Thelyn helps you manage your infrastructure, you can support its continued development with a voluntary contribution on Ko-fi. Contributions are optional and do not unlock or restrict Community Edition features.
+
+[![Support Thelyn on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/thelyn)
+
 ## License
 
 Community Edition source is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). See [LICENSE](LICENSE).
