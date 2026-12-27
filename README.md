@@ -16,6 +16,16 @@ Thelyn is a self-hosted infrastructure operations tool for a single server or a 
 
 Thelyn started with a simple idea: to give AI assistants a flexible administration interface without artificial limitations. As someone who spends a lot of time on the road, I wanted to stay in control of my infrastructure even when I was away from my computer. What began as a personal solution grew into an infrastructure operations platform with far greater potential than I initially imagined.
 
+## Watch the demo
+
+See Thelyn diagnose and recover a Nextcloud outage in an isolated test (61 seconds). The chat is reconstructed from verified MCP operations.
+
+
+
+https://github.com/user-attachments/assets/cc2f3fac-6522-411a-a644-d15fb73ea8b9
+
+
+
 ## Screenshots
 
 These screenshots show a fresh example installation, not production infrastructure.
