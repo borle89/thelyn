@@ -1918,12 +1918,12 @@ if [ -n "$ca_pem" ]; then
     printf '%s\n' "$ca_pem" > "$work/server-ca.pem"
     set -- --cacert "$work/server-ca.pem"
 fi
-curl -q --fail --silent --show-error --proto '=https' --max-time 60 \
+curl -q --fail --silent --show-error --proto '=https' --max-time 60 --location --proto-redir '=https' \
     "$@" --output "$work/agent" -- "$binary_url"
 printf '%s  %s\n' "$digest" "$work/agent" | sha256sum --check --status || {
     echo 'Agent binary digest mismatch.' >&2; exit 1;
 }
-curl -q --fail --silent --show-error --proto '=https' --max-time 60 \
+curl -q --fail --silent --show-error --proto '=https' --max-time 60 --location --proto-redir '=https' \
     "$@" --output "$work/updater" -- "$updater_url"
 printf '%s  %s\n' "$updater_digest" "$work/updater" | sha256sum --check --status || {
     echo 'Agent updater binary digest mismatch.' >&2; exit 1;

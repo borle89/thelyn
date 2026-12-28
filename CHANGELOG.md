@@ -2,6 +2,11 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.0.3 — 2026-12-28
+
+- Fix Host Agent installation and repair downloads from GitHub Releases by following HTTPS redirects while retaining exact SHA-256 verification. HTTP redirects remain prohibited.
+- Host Agent binaries remain independently versioned at v0.2.1; no Agent binary change.
+
 ## 1.0.2 — 2026-12-28
 
 - Standard installation selects a LAN listener for Web and MCP on separate ports, with explicit address override.

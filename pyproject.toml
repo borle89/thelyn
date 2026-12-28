@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "homelab-commander"
-version = "1.0.2"
+version = "1.0.3"
 description = "Self-hosted infrastructure administration and MCP core"
 license = {file = "LICENSE"}
 requires-python = ">=3.11"

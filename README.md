@@ -40,19 +40,19 @@ These screenshots show a fresh example installation, not production infrastructu
 
 ### Install from GitHub Container Registry (recommended)
 
-Install **Thelyn Community v1.0.2** on a fresh Linux amd64 host with Git, Python 3.11+, Docker Engine, Docker Compose and sudo/root access. The official images are public: no GitHub account, registry login or local image build is needed.
+Install **Thelyn Community v1.0.3** on a fresh Linux amd64 host with Git, Python 3.11+, Docker Engine, Docker Compose and sudo/root access. The official images are public: no GitHub account, registry login or local image build is needed.
 
 First [verify the signed release evidence](docs/QUICKSTART.md#verify-the-published-release). Then run the following commands on your installation host (stop if any command fails):
 
 ```sh
 (
 set -e
-git clone --branch v1.0.2 --depth 1 https://github.com/borle89/thelyn.git
+git clone --branch v1.0.3 --depth 1 https://github.com/borle89/thelyn.git
 cd thelyn
-test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["source"]["commit"])')"
+test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["source"]["commit"])')"
 
-CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="core"))')"
-HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="http"))')"
+CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["images"] if i["component"]=="core"))')"
+HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["images"] if i["component"]=="http"))')"
 sudo docker pull "$CORE"
 sudo docker pull "$HTTP"
 sudo python3 scripts/install_ce.py /opt/thelyn \

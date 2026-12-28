@@ -39,17 +39,17 @@ Git and internet access are required to obtain the release source. Install curl 
 
 ### Verify the published release
 
-For [v1.0.2](https://github.com/borle89/thelyn/releases/tag/v1.0.2), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.0.2/VERIFY.md). Stop if any command fails.
+For [v1.0.3](https://github.com/borle89/thelyn/releases/tag/v1.0.3), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.0.3/VERIFY.md). Stop if any command fails.
 
 ```sh
 (
 set -e
-mkdir thelyn-release-1.0.2
-cd thelyn-release-1.0.2
+mkdir thelyn-release-1.0.3
+cd thelyn-release-1.0.3
 for asset in release-ed25519.pub.pem SHA256SUMS SHA256SUMS.sig \
   release-evidence.json core.spdx.json http.spdx.json VERIFY.md; do
   curl -fsSLo "$asset" \
-    "https://github.com/borle89/thelyn/releases/download/v1.0.2/$asset"
+    "https://github.com/borle89/thelyn/releases/download/v1.0.3/$asset"
 done
 test "$(openssl pkey -pubin -in release-ed25519.pub.pem -outform DER | sha256sum | cut -d' ' -f1)" = a7760e084001d7a5160c9dec46ce10fc8239ef367c4f5af8871a226f5aa59288
 openssl pkeyutl -verify -pubin -inkey release-ed25519.pub.pem \
@@ -67,12 +67,12 @@ On Linux amd64, use both matching verified images. They are public and downloade
 ```sh
 (
 set -e
-git clone --branch v1.0.2 --depth 1 https://github.com/borle89/thelyn.git
+git clone --branch v1.0.3 --depth 1 https://github.com/borle89/thelyn.git
 cd thelyn
-test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["source"]["commit"])')"
+test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["source"]["commit"])')"
 
-CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="core"))')"
-HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="http"))')"
+CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["images"] if i["component"]=="core"))')"
+HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["images"] if i["component"]=="http"))')"
 sudo docker pull "$CORE"
 sudo docker pull "$HTTP"
 sudo python3 scripts/install_ce.py /opt/thelyn \
