@@ -350,6 +350,42 @@ class ClientAttributionTests(unittest.TestCase):
         self.assertNotIn(self.actor.identity,body)
         self.assertTrue(any(row["actor"]==self.actor.identity for row in store.page({})[0]))
 
+    def test_history_filter_resolves_both_oidc_actor_aliases(self):
+        from types import SimpleNamespace
+        from homelab_commander.http_mcp_identity import external_actor
+        from homelab_commander.audit import FileSink
+        from homelab_commander.history_store import Store
+        from homelab_commander.history_worker import cycle
+        identity = SimpleNamespace(claims={"iss":"https://issuer.example"}, client_id="client", subject="subject")
+        legacy = external_actor(identity).identity
+        registered = self.runtime.clients.register_oidc(OPERATOR, "Shared OIDC", issuer=identity.claims["iss"],
+                                                       oauth_client="client", subject="subject")
+        canonical = "ai:" + registered
+        sink = FileSink(str(self.audit))
+        try:
+            for actor,event in ((canonical,"canonical-fixture"),(legacy,"legacy-fixture"),(self.actor.identity,"other-fixture")):
+                sink.emit({"event":event,"identity":actor,"tool":"operation_query","outcome":"ok"})
+        finally:
+            sink.close()
+        store=Store(self.history)
+        cycle(store,environ={"HOMELAB_COMMANDER_AUDIT_FILE":str(self.audit)},read=lambda _:self.fail("Unexpected read"))
+        result, cursor = store.page({"actor":"Shared OIDC"},actor_ids=(canonical,legacy),limit=1)
+        self.assertEqual(len(result),1)
+        self.assertIsNotNone(cursor)
+        second, _ = store.page({"actor":"Shared OIDC"},actor_ids=(canonical,legacy),limit=1,cursor=cursor)
+        self.assertEqual({result[0]["actor"],second[0]["actor"]},{canonical,legacy})
+        from homelab_commander.history import select
+        rows,_=store.page({})
+        direct,_=select(rows,{"actor":"Shared OIDC"},actor_ids=(canonical,legacy))
+        self.assertEqual({row["actor"] for row in direct},{canonical,legacy})
+        status,body,_=self.request("/operator/history?actor=Shared%20OIDC")
+        self.assertEqual(status,200)
+        self.assertIn("canonical-fixture",body)
+        self.assertIn("legacy-fixture",body)
+        self.assertNotIn("other-fixture",body)
+        self.assertNotIn(canonical,body)
+        self.assertNotIn(legacy,body)
+
     def queue_file(self, raw):
         from base64 import b64encode
         from homelab_commander.approvals import params_digest

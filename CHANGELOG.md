@@ -5,6 +5,7 @@ This file records user-visible changes. Published versions are identified by the
 ## 1.1.0 — 2026-12-28
 
 - Browser notifications: optional Web Push contact URI, explicit enabled/disabled status, direct Approve and Deny actions on supporting browsers, and a fallback link to the exact approval card.
+- Standard upgrade helper migrates existing 1.0.x Web Compose settings without replacing operator data, credentials or policy.
 - Choose HTTP or HTTPS Web access at installation. Direct HTTP sign-in works on a trusted LAN; HTTPS enables browser push and has an in-app setup guide.
 - Named AI integrations appear in approvals, audit and History without exposing raw actor identifiers in normal display; clearer copyable MCP configuration and client-specific setup guidance.
 - Monitoring event retention is configurable (30 days by default); expired receipt gaps remain visible to History.

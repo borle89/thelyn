@@ -71,6 +71,8 @@ certificate only, never its private key. Follow your proxy's certificate renewal
 and network access procedures. The in-app HTTPS setup at `/operator/web-push/https`
 contains further Caddy and Android guidance.
 
+For installations upgraded from 1.0.x, first run the [standard 1.1 upgrade helper](CONTAINER-RELEASE.md#upgrade-a-standard-installation-to-11) to migrate the installed Compose mapping.
+
 Then update the installation's `.env`, replacing any existing
 `COMMANDER_WEB_ACCESS_MODE` line with `COMMANDER_WEB_ACCESS_MODE='https'` (add
 it if absent), and recreate the Web service from the installation directory:

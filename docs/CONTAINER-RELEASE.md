@@ -36,6 +36,40 @@ credential references. For the combined Web/MCP installation, follow
 its update workflow instead of treating a one-off stdio launch as a
 replacement for the running service.
 
+### Upgrade a standard installation to 1.1
+
+When upgrading from 1.0.x, changing only the image references is insufficient:
+the installed Web Compose file must also gain the Web Push state and access-mode
+environment mappings. The 1.1 source includes an upgrade helper for the existing
+standard installation. It preserves the project, state volumes, operator
+accounts, credentials and policy. Do not run the fresh installer again.
+
+1. Back up the deployment and persistent state using the recovery guide below.
+2. Verify the signed 1.1 release, use its matching source checkout and pull the
+   two immutable image references as described in the [Quickstart](QUICKSTART.md).
+3. From that verified checkout, run the helper against the installation directory
+   with the same Docker context and account used to install Thelyn.
+
+```sh
+sudo python3 scripts/upgrade_ce.py /opt/thelyn --core-image "$CORE" --http-image "$HTTP"
+```
+
+The helper adds only the missing 1.1 Web mappings and updates the existing image
+references, checks the resolved Compose configuration, and recreates the same
+services. Existing installations without a selected Web mode retain HTTPS.
+For a direct HTTP deployment, explicitly add `--web-mode http`; for a trusted
+HTTPS proxy, use `--web-mode https`. The chosen mode can also be changed later
+using the [Web setup guide](WEB-UI.md).
+
+Check the displayed version, existing operator sign-in, MCP connection, and
+notification settings. The helper prints the retained private manifest backup
+directory. To roll back, restore its `.env` and `web-compose.yaml` (to
+`stack/web-ui/compose.yaml`) and recreate the prior images; restore the verified
+state backup if a migration requires it. For custom Compose deployments, add
+the three Web environment mappings from the 1.1
+`packaging/web-ui/compose.yaml` to the actual Web service, retain its existing
+persistent `commander-state` volume, and update the matching image references.
+
 See the [recovery guide](PACKAGE-RECOVERY.md) for rollback and staged
 restoration. An image rollback does not by itself undo a state migration
 or restore a missing database.

@@ -413,11 +413,11 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 raise ValueError("invalid history timestamp")
         identities = client_names()
         requested_actor = values.get("actor", "")
-        if identities and requested_actor and not requested_actor.startswith("ai:"):
-            matches = [ident for ident,(label,_) in identities.items()
-                       if label.casefold() == requested_actor.casefold()]
-            if len(matches) == 1:
-                values["actor"] = matches[0]
+        # A registered OIDC client can have both its canonical and legacy actor ID.
+        # Resolve all matching stable IDs before the store applies pagination.
+        matches = tuple(ident for ident,(label,_) in (identities or {}).items()
+                        if requested_actor and not requested_actor.startswith(("ai:", "oidc:"))
+                        and label.casefold() == requested_actor.casefold())
         next_cursor = None
         kinds = []
         if history_store_path:
@@ -438,7 +438,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             try:
                 store = Store(history_store_path)
                 results, next_cursor = store.page(
-                    filters, cursor=query.get("cursor", [None])[0], sources=selected)
+                    filters, cursor=query.get("cursor", [None])[0], sources=selected, actor_ids=matches)
                 kinds = store.event_kinds()
                 statuses = ["Persistent History: collected records only; source windows may be incomplete"]
                 try:
@@ -509,7 +509,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             if not routes_to_read or "monitoring.events" not in routes:
                 statuses.append("External events: no available configured route")
             kinds = [row["kind"] for row in rows]
-            results, truncated = history.select(rows, values)
+            results, truncated = history.select(rows, values, actor_ids=matches)
             if truncated:
                 statuses.append("Results limited to 200 rows")
         def field(key, label):

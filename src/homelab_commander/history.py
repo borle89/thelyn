@@ -171,14 +171,15 @@ def observations(page, target):
     return items
 
 
-def select(rows, filters, *, now=None, days=DEFAULT_DAYS, limit=200):
+def select(rows, filters, *, now=None, days=DEFAULT_DAYS, limit=200, actor_ids=()):
     now = now or datetime.now(timezone.utc)
     since = stamp(filters.get("since")) or now - timedelta(days=days)
     until = stamp(filters.get("until"))
     def match(row):
         date = stamp(row["time"])
         return (date >= since and (until is None or date < until)
-                and all(not filters.get(key) or filters[key].casefold() in
+                and (not actor_ids or row["actor"] in actor_ids)
+                and all((key == "actor" and actor_ids) or not filters.get(key) or filters[key].casefold() in
                         (row[key] or "").casefold()
                         for key in ("source", "kind", "target", "actor", "outcome")))
     results = sorted((row for row in rows if match(row)), key=lambda row: row["time"], reverse=True)

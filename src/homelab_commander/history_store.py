@@ -171,7 +171,7 @@ class Store:
         return {**{k: row[k] for k in history.FIELDS if k != "time"},
                 "time": _iso(row["ts"]), "detail": json.loads(row["payload"])}
 
-    def page(self, filters, *, limit=200, cursor=None, sources=()):
+    def page(self, filters, *, limit=200, cursor=None, sources=(), actor_ids=()):
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("Invalid page size")
         clauses, args = [], []
@@ -183,7 +183,10 @@ class Store:
             clauses.append("ts<?")
             args.append(_ts(filters["until"]))
         for column in ("source", "kind", "target", "actor", "outcome"):
-            if filters.get(column):
+            if column == "actor" and actor_ids:
+                clauses.append("actor IN (" + ",".join("?" for _ in actor_ids) + ")")
+                args.extend(actor_ids)
+            elif filters.get(column):
                 clauses.append(f"instr(fold({column}),?)>0")
                 args.append(filters[column].casefold())
         if sources:
