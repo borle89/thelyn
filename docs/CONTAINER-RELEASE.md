@@ -7,11 +7,11 @@ Thelyn Community is publicly distributed through GitHub Releases and GitHub Cont
 The Core and its network service are distributed as versioned package
 images under the Thelyn GitHub Container Registry namespace:
 
-- `ghcr.io/borle89/thelyn:v1.0.1` (Core/stdio).
-- `ghcr.io/borle89/thelyn:v1.0.1-https` (HTTP MCP and Web service).
+- `ghcr.io/borle89/thelyn:v1.0.2` (Core/stdio).
+- `ghcr.io/borle89/thelyn:v1.0.2-https` (HTTP MCP and Web service).
 
 Use the corresponding published release's verified immutable digests.
-The published v1.0.1 images support Linux amd64; anonymous downloads are supported. A tag alone is not a verification result.
+The published v1.0.2 images support Linux amd64; anonymous downloads are supported. A tag alone is not a verification result.
 
 For an image-only standard installation, pull each release image by its
 published digest after checking the release signature and checksum evidence. Then use the

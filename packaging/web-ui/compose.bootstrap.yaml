@@ -2,7 +2,7 @@
 services:
   web-ui:
     ports:
-      - "127.0.0.1:${COMMANDER_WEB_UI_PUBLISH_PORT:-18544}:8080"
+      - "${COMMANDER_WEB_UI_PUBLISH_IP:-127.0.0.1}:${COMMANDER_WEB_UI_PUBLISH_PORT:-18544}:8080"
     environment:
       HOMELAB_COMMANDER_WEB_BOOTSTRAP_DIR: /commander-web-state
       HOMELAB_COMMANDER_TARGET_PROFILES_DIR: /commander-target-profiles

@@ -21,7 +21,9 @@ On the installation OS (not inside a container), ensure that Python 3.11 or
 later, Docker Engine and the Docker Compose plugin are installed. For the
 standard independent uninstall worker, use a root-owned Docker installation
 on a systemd Linux host. The installer uses the local Docker daemon and
-binds the two HTTP listeners to loopback by default.
+selects a single private IPv4 address on an interface with a default route and
+binds both HTTP listeners to that address. The `ip` command is required for
+automatic detection.
 
 ```sh
 python3 --version
@@ -37,17 +39,17 @@ Git and internet access are required to obtain the release source. Install curl 
 
 ### Verify the published release
 
-For [v1.0.1](https://github.com/borle89/thelyn/releases/tag/v1.0.1), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.0.1/VERIFY.md). Stop if any command fails.
+For [v1.0.2](https://github.com/borle89/thelyn/releases/tag/v1.0.2), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.0.2/VERIFY.md). Stop if any command fails.
 
 ```sh
 (
 set -e
-mkdir thelyn-release-1.0.1
-cd thelyn-release-1.0.1
+mkdir thelyn-release-1.0.2
+cd thelyn-release-1.0.2
 for asset in release-ed25519.pub.pem SHA256SUMS SHA256SUMS.sig \
   release-evidence.json core.spdx.json http.spdx.json VERIFY.md; do
   curl -fsSLo "$asset" \
-    "https://github.com/borle89/thelyn/releases/download/v1.0.1/$asset"
+    "https://github.com/borle89/thelyn/releases/download/v1.0.2/$asset"
 done
 test "$(openssl pkey -pubin -in release-ed25519.pub.pem -outform DER | sha256sum | cut -d' ' -f1)" = a7760e084001d7a5160c9dec46ce10fc8239ef367c4f5af8871a226f5aa59288
 openssl pkeyutl -verify -pubin -inkey release-ed25519.pub.pem \
@@ -65,12 +67,12 @@ On Linux amd64, use both matching verified images. They are public and downloade
 ```sh
 (
 set -e
-git clone --branch v1.0.1 --depth 1 https://github.com/borle89/thelyn.git
+git clone --branch v1.0.2 --depth 1 https://github.com/borle89/thelyn.git
 cd thelyn
-test "$(git rev-parse HEAD)" = 3fc98f539e76f5a0ccf7febf74b0d4a18630e16f
+test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["source"]["commit"])')"
 
-CORE=ghcr.io/borle89/thelyn@sha256:3ab8188c4da2f17fd4437bb4560331b472bcfe16e2136cc1345bb4eca24a1906
-HTTP=ghcr.io/borle89/thelyn@sha256:8ae74fd50a9f461a11a3a86afc5697e749d2651b6040a0a08980401c0b2ab528
+CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="core"))')"
+HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="http"))')"
 sudo docker pull "$CORE"
 sudo docker pull "$HTTP"
 sudo python3 scripts/install_ce.py /opt/thelyn \
@@ -119,6 +121,11 @@ For a non-default Docker socket, also supply `--docker-socket /path/to/socket`.
 
 The default Compose project is `thelyn`, Web port 18544 and MCP port 18543.
 Use `--project`, `--web-port`, and `--mcp-port` to choose unused alternatives.
+Use `--address 192.168.1.10` to select the host LAN IPv4 address explicitly,
+or `--address 127.0.0.1` for the local-only workflow. If detection is
+ambiguous or finds no suitable address, the installer asks for `--address`;
+it does not choose a public or wildcard address. The selected address must
+exist on the Docker host. Both endpoints use that same address.
 The independent uninstall state is a sibling directory, e.g.
 `/opt/thelyn-uninstall`. On a root-owned non-systemd host,
 `--manual-uninstall-worker` registers the existing local owner flow without
@@ -137,20 +144,24 @@ sudo docker compose config --quiet
 
 ## 3. Generate a one-time password and sign in
 
-The installer already generated the initial password. On the installation
-machine open [http://127.0.0.1:18544/setup](http://127.0.0.1:18544/setup).
-If your browser is on a different device, use your existing SSH access
-from that device to the installation machine:
+The installer prints the selected Web URL, for example
+`http://192.168.1.10:18544/setup`, and the corresponding MCP URL on port
+18543. These are plain HTTP, not HTTPS. LAN HTTP exposes passwords and bearer
+tokens to the network. The browser session uses a Secure cookie, so sign-in
+on a non-loopback HTTP address will not work reliably. Use a trusted HTTPS reverse proxy for the Web UI, or use SSH from
+the browser device to the selected server address:
 
 ```sh
-ssh -N -L 18544:127.0.0.1:18544 -L 18543:127.0.0.1:18543 USER@SERVER_IP
+ssh -N -L 18544:192.168.1.10:18544 USER@SERVER_IP
 ```
 
-Keep the tunnel open and use the same local setup URL in the browser.
-Replace the ports consistently if you chose different ports. Do not send
-the operator password over unencrypted HTTP across the network.
-For remote HTTPS access and different address labels, use the existing
-[HTTPS deployment](HTTPS.md) and [AI client setup](CE-AI-CLIENTS.md).
+Substitute the selected address and port, keep the tunnel open, and open
+[http://127.0.0.1:18544/setup](http://127.0.0.1:18544/setup). With
+`--address 127.0.0.1`, use `127.0.0.1` as the tunnel destination instead.
+A separate reverse proxy is an explicit choice for HTTPS or public access.
+The existing [HTTPS MCP deployment](HTTPS.md) covers the MCP endpoint, not
+the Web UI; see also [AI client setup](CE-AI-CLIENTS.md). Configure the MCP
+authority for the client-facing host as described there.
 
 Enter the initial password, choose your username (default **Admin**) and
 enter your new password twice. The initial password is consumed and the
@@ -180,8 +191,8 @@ or separate stdio process is required.
 1. In the authenticated Web UI, open **AI Clients**, create a named token
    client for your MCP application and copy the token once into that
    application. Use the existing HTTP MCP connection
-   `http://127.0.0.1:18543/mcp` locally or through the SSH tunnel above.
-   An independently configured HTTPS reverse proxy can be used instead.
+   printed by the installer, for example `http://192.168.1.10:18543/mcp`.
+   Use an independently configured HTTPS reverse proxy to protect tokens in transit.
 2. Connect the client and call `operation_discover` with
    `{"module":"diagnosis"}`. Confirm that `diagnosis.docker_engine` is
    advertised for the target `local`.

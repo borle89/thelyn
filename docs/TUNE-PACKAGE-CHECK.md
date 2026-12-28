@@ -70,6 +70,10 @@ hexadecimal job ID for each distinct job. A retry of the same ID and exact
 request is idempotent while its durable local receipt remains. A changed
 request must use a different ID. Read the result using the same target and
 `job_id`; never treat accepted, queued, running, or unknown as success.
+Follow `next_offset` with the same job ID to read every result page. Counts
+cover the whole job. Offset zero omits the offset on the wire for older
+agents; older agents may report irrecoverably truncated historical results.
+Selected requests remain subject to transport message size limits.
 
 The action uses the existing central `package.update` policy. A deliberate
 authenticated Web action uses the existing operator path. Native APT, DNF and
@@ -86,8 +90,44 @@ ownership inventory and removed by the ordinary Agent uninstall. Existing
 installations whose updater predates this capability cannot use the feature
 through an Agent binary-only update; use a compatible full installation in a
 test environment or plan an explicit installer migration. There is no silent
-migration or privilege grant to existing running agents.
+migration or privilege grant to existing running agents in this change.
 
-## Supported package managers
+## Acceptance scope
 
-Native package refresh and selected updates support APT. DNF and APK support is covered by automated tests; verify on the target distribution before relying on installation.
+The native refresh, selected update and update-all paths have been exercised
+end to end on an isolated Debian/APT host through the authenticated packaged
+Web UI and actual Agent/systemd worker, with two real fixture packages and
+independent installed-version readback. The normal installer and signed
+Agent uninstall also verified the worker units' ownership and removal. DNF
+and APK execution/parsing are covered by automated fixtures; separate real
+Fedora/RHEL and Alpine host acceptance remains to be performed.
+
+For an existing agent, use the regular agent release artifacts to render an
+explicit upgrade/repair command on the Thelyn host, then run its output on
+the agent host as an administrator. Supply the HTTPS URLs and SHA-256 values
+for the **same Host Agent v0.2.1 release and host architecture**, and the existing service
+account. The optional inventory is the release's `owned-files-<platform>.json`;
+`--ca-file` supplies a public CA for downloading artifacts when needed.
+
+```sh
+commander-agent-gateway --state-dir /var/lib/homelab-commander/gateway repair \
+  --server https://commander.example --bundle-url https://releases.example/rootine-host-agent-linux-amd64 \
+  --bundle-sha256 AGENT_SHA256 --updater-url https://releases.example/rootine-agent-updater-linux-amd64 \
+  --updater-sha256 UPDATER_SHA256 --user rootine-agent \
+  --inventory-file /path/to/owned-files-linux-amd64.json
+```
+
+The generated command requires root and systemd. It preserves the existing
+identity, CA, service account, service configuration and registration; no new
+pairing is issued. It installs the matching agent and updater and enables the
+package worker. Check the command's result and the agent's connected status.
+The earlier single-binary update mechanism replaces the agent binary only; it
+cannot replace its own privileged updater or install the package worker units.
+A repair is therefore required for older installations to acquire those pieces.
+
+Cached candidate findings are shown in pages, with the total when the full
+report is available. Each page permits individual selection. Older agents
+that return only a truncated candidate report show an incomplete-list warning;
+the total is unknown until a compatible agent supplies all pages. Candidate
+pages describe the last successful local-cache check, not current repository
+state; package jobs still revalidate their selection before applying it.

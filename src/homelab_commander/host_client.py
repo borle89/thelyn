@@ -52,7 +52,7 @@ def _endpoint(target):
         raise HostClientError("Unknown host target; use operation_discover to find a configured target") from None
 
 
-def _exchange(argv, request, *, decode=True, timeout=45):
+def _exchange(argv, request, *, decode=True, timeout=45, max_reply=_MAX_REPLY):
     deadline = time.monotonic() + timeout
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:
@@ -66,11 +66,11 @@ def _exchange(argv, request, *, decode=True, timeout=45):
                     remain = deadline - time.monotonic()
                     if remain <= 0 or not selector.select(remain):
                         raise TimeoutError
-                    chunk = os.read(process.stdout.fileno(), min(4096, _MAX_REPLY + 1 - len(reply)))
+                    chunk = os.read(process.stdout.fileno(), 4096 if max_reply is None else min(4096, max_reply + 1 - len(reply)))
                     if not chunk:
                         break
                     reply.extend(chunk)
-                    if len(reply) > _MAX_REPLY:
+                    if max_reply is not None and len(reply) > max_reply:
                         raise ValueError
             if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
                 raise ValueError
@@ -411,7 +411,12 @@ def _native_exec_result(report):
         raise HostClientError("Native command outcome not confirmed; inspect before retrying") from None
 
 
-def host_exec(target, argv=None, *, shell=None, cwd=None, env=None, timeout_seconds=None):
+from contextvars import ContextVar
+
+_host_exec_pinned_agent = ContextVar("host_exec_pinned_agent", default=None)
+
+
+def host_exec(target, argv=None, *, shell=None, cwd=None, env=None, timeout_seconds=None, transport=None):
     """Run a general command on the selected outbound Agent or managed SSH host."""
     import shlex
     options = {key: value for key, value in {
@@ -421,7 +426,16 @@ def host_exec(target, argv=None, *, shell=None, cwd=None, env=None, timeout_seco
         raise HostClientError("Invalid host command arguments")
     if shell is not None:
         argv = ["/bin/sh", "-c", shell]
-    identity = _resolve_outbound(target)
+    if transport not in (None, "managed-ssh", "outbound-agent"):
+        raise HostClientError("Invalid host transport")
+    pinned = _host_exec_pinned_agent.get() if transport == "outbound-agent" else None
+    identity = None if transport == "managed-ssh" else (pinned if pinned is not None else _resolve_outbound(target))
+    if transport == "outbound-agent" and identity is None:
+        raise HostClientError("Outbound host agent is not configured")
+    expected = _file_expected_target.get()
+    actual = "agent:" + identity if identity is not None else "host:" + target
+    if expected is not None and actual != expected:
+        raise HostClientError("Host file target changed")
     if identity is not None:
         request = {"operation": "host_exec", "argv": argv, **{
             key: value for key, value in options.items() if key in {"cwd", "env", "timeout_seconds"}}}
@@ -446,6 +460,133 @@ def host_exec(target, argv=None, *, shell=None, cwd=None, env=None, timeout_seco
     return {"target": target, **_shell_exec_result(raw, "Host")}
 
 
+# Internal requests are built by the shared Docker API implementation.
+def _is_docker_request(request):
+    if not isinstance(request, dict) or set(request) != {"operation", "method", "path", "data"}:
+        return False
+    if request["operation"] != "docker_local" or not isinstance(request["path"], str):
+        return False
+    path, method, data = request["path"], request["method"], request["data"]
+    name = r"[A-Za-z0-9_.-]+"
+    full_id = r"[a-f0-9]{64}"
+    patterns = {
+        "GET": rf"/(?:networks|volumes|networks/{name}|volumes/{name}|containers/{name}/json|containers/json\?all=1&filters=%7B%22volume%22%3A\+%5B%22{name}%22%5D%7D)",
+        "POST": rf"/(?:containers/create\?name={name}|containers/{full_id}/rename\?name={name}|containers/{full_id}/(?:start|stop|restart|pause|unpause)|networks/create|volumes/create|networks/{full_id}/(?:connect|disconnect))",
+        "DELETE": rf"/(?:containers/{full_id}\?force=false&v=false|networks/{full_id}|volumes/{name}\?force=false)",
+    }
+    if method not in patterns or not re.fullmatch(patterns[method], path):
+        return False
+    if method in ("GET", "DELETE") and data is not None:
+        return False
+    return len(json.dumps(request, ensure_ascii=True).encode()) <= 60000
+
+_SSH_DOCKER = """import http.client,json,socket,sys
+r=json.load(sys.stdin)
+class C(http.client.HTTPConnection):
+ def connect(self):
+  self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); self.sock.settimeout(30); self.sock.connect('/var/run/docker.sock')
+c=C('localhost',timeout=30)
+try:
+ b=None if r['data'] is None else json.dumps(r['data']).encode()
+ c.request(r['method'],r['path'],body=b,headers={'Content-Type':'application/json'})
+ x=c.getresponse(); data=x.read(44001)
+ if len(data)>44000: raise ValueError()
+ print(json.dumps({'status':x.status,'body':data.decode('utf-8')}))
+finally: c.close()
+"""
+
+def docker_local_request(target, method, path, data, *, transport):
+    import shlex
+    request = {"operation": "docker_local", "method": method, "path": path, "data": data}
+    if not _is_docker_request(request):
+        raise HostClientError("Invalid or oversized local Docker request")
+    if transport == "outbound-agent":
+        identity = _resolve_outbound(target)
+        if identity is None:
+            raise HostClientError("Outbound host agent is not configured")
+        result = _gateway_call(identity, request)
+    elif transport == "managed-ssh":
+        profiles = _managed_profiles()
+        if target not in profiles:
+            raise HostClientError("Managed SSH host is not configured in Thelyn")
+        try:
+            result = _exchange(_managed_argv(target, profiles[target], shlex.join(["python3", "-c", _SSH_DOCKER])),
+                               json.dumps(request).encode(), timeout=40, max_reply=60000)
+        except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+            raise HostClientError("Docker host response not confirmed; inspect before retrying") from None
+    else:
+        raise HostClientError("Invalid host transport")
+    if (not isinstance(result, dict) or set(result) != {"status", "body"}
+            or type(result["status"]) is not int or not isinstance(result["body"], str)):
+        raise HostClientError("Docker host response not confirmed; inspect before retrying")
+    return result
+
+_SSH_FILE = r"""
+import base64, errno, json, os, stat, sys
+r = json.load(sys.stdin)
+p = r['path']
+op = r['operation']
+def fail(code):
+ print(json.dumps({'status':'error','code':code})); sys.exit(0)
+try:
+ try: info = os.stat(p)
+ except FileNotFoundError: info = None
+ if op == 'file_effect':
+  if info is not None and not stat.S_ISREG(info.st_mode): fail('not_regular')
+  print(json.dumps({'status':'ok','effect':'change' if info is not None else 'create'})); sys.exit(0)
+ if op == 'file_read':
+  fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+  with os.fdopen(fd, 'rb') as f:
+   if not stat.S_ISREG(os.fstat(f.fileno()).st_mode): fail('not_regular')
+   data = f.read(48961)
+  if len(data) > 48960: fail('frame_too_large')
+  print(json.dumps({'status':'ok','bytes':len(data),'content_base64':base64.b64encode(data).decode()})); sys.exit(0)
+ data = base64.b64decode(r['content_base64'], validate=True)
+ if info is None:
+  if op == 'file_change_guarded': fail('target_changed')
+  fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+ else:
+  if op == 'file_create_guarded': fail('target_changed')
+  if not stat.S_ISREG(info.st_mode): fail('not_regular')
+  fd = os.open(p, os.O_WRONLY | os.O_NONBLOCK)
+  opened = os.fstat(fd)
+  if not stat.S_ISREG(opened.st_mode) or (info.st_dev, info.st_ino) != (opened.st_dev, opened.st_ino):
+   os.close(fd); fail('target_changed')
+ with os.fdopen(fd, 'wb', buffering=0) as f:
+  n = f.write(data)
+  if n != len(data): fail('io_error')
+  f.truncate(len(data)); os.fsync(f.fileno())
+ print(json.dumps({'status':'ok','bytes':len(data)}))
+except OSError as e:
+ fail({errno.EEXIST:'target_changed', errno.ENOENT:'not_found', errno.EACCES:'permission_denied', errno.EPERM:'permission_denied', errno.EROFS:'read_only_filesystem', errno.ENOSPC:'no_space'}.get(e.errno, 'io_error'))
+"""
+
+
+from contextvars import ContextVar
+_file_expected_target = ContextVar("file_expected_target", default=None)
+
+
+def _file_request(target, request):
+    import shlex
+    explicit_ssh = target.startswith("ssh:")
+    alias = target[4:] if explicit_ssh else target
+    identity = None if explicit_ssh else _resolve_outbound(alias)
+    expected = _file_expected_target.get()
+    actual = "agent:" + identity if identity is not None else "host:" + alias
+    if expected is not None and actual != expected:
+        raise HostClientError("Host file target changed")
+    if identity is not None:
+        return _gateway_call(identity, request)
+    profiles = _managed_profiles()
+    if alias not in profiles:
+        raise HostClientError("Host file target is not configured")
+    try:
+        return _exchange(_managed_argv(alias, profiles[alias], shlex.join(["python3", "-c", _SSH_FILE])),
+                         json.dumps(request).encode(), timeout=40, max_reply=65536)
+    except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+        raise HostClientError("Host file result not confirmed; inspect before retrying") from None
+
+
 _FILE_ERRORS = frozenset({"invalid_arguments", "permission_denied", "not_found",
                          "read_only_filesystem", "no_space", "io_error",
                          "not_regular", "frame_too_large", "target_changed"})
@@ -455,13 +596,13 @@ def _is_file_transfer(request):
     import base64
     import binascii
 
-    if not isinstance(request, dict) or request.get("operation") not in ("file_read", "file_write"):
+    if not isinstance(request, dict) or request.get("operation") not in ("file_read", "file_write", "file_effect", "file_create_guarded", "file_change_guarded"):
         return False
-    write = request["operation"] == "file_write"
+    write = request["operation"] in ("file_write", "file_create_guarded", "file_change_guarded")
     if set(request) != ({"operation", "path", "content_base64"} if write else {"operation", "path"}):
         return False
     path = request["path"]
-    if not isinstance(path, str) or not path.startswith("/") or "\\x00" in path:
+    if not isinstance(path, str) or not path.startswith("/") or "\x00" in path:
         return False
     # Reserve envelope metadata within the existing 64 KiB transport frame.
     if len(json.dumps(request, ensure_ascii=True)) > 65536 - 256:
@@ -478,11 +619,10 @@ def _is_file_transfer(request):
 
 
 def _file_transfer(target, operation, **args):
-    identity = _require_outbound(target)
     request = {"operation": operation, **args}
     if not _is_file_transfer(request):
         raise HostClientError("Invalid file path, base64, or transfer exceeds the wire frame")
-    report = _gateway_call(identity, request)
+    report = _file_request(target, request)
     if report.get("status") == "error" and set(report) == {"status", "code"} and isinstance(report.get("code"), str) and report["code"] in _FILE_ERRORS:
         return {"target": target, **report}
     fields = {"status", "bytes"} | ({"content_base64"} if operation == "file_read" else set())
@@ -510,8 +650,24 @@ def file_read(target, path):
     return _file_transfer(target, "file_read", path=path)
 
 
+from contextvars import ContextVar
+_file_write_effect = ContextVar("file_write_effect", default=None)
+
+
+def discover_file_effect(target, path):
+    request = {"operation": "file_effect", "path": path}
+    if not _is_file_transfer(request):
+        raise HostClientError("Invalid file path")
+    report = _file_request(target, request)
+    if report not in ({"status": "ok", "effect": "create"}, {"status": "ok", "effect": "change"}):
+        raise HostClientError("Host file effect unavailable")
+    return report["effect"]
+
+
 def file_write(target, path, content_base64):
-    return _file_transfer(target, "file_write", path=path, content_base64=content_base64)
+    effect = _file_write_effect.get()
+    operation = "file_" + effect + "_guarded" if effect else "file_write"
+    return _file_transfer(target, operation, path=path, content_base64=content_base64)
 
 
 def _file_descriptor(operation, description, fn):
@@ -519,7 +675,7 @@ def _file_descriptor(operation, description, fn):
 
     def valid(args):
         return (set(args) == fields and isinstance(args["target"], str)
-                and _ALIAS.fullmatch(args["target"]) is not None
+                and _ALIAS.fullmatch(args["target"].removeprefix("ssh:")) is not None
                 and _is_file_transfer({"operation": operation, **{
                     key: value for key, value in args.items() if key != "target"}}))
 
@@ -528,10 +684,21 @@ def _file_descriptor(operation, description, fn):
 
 def package_check(target):
     """Read cached native update candidates without refreshing or installing packages."""
-    identity = _resolve_outbound(target)
+    explicit = isinstance(target, str) and target.startswith("ssh:")
+    alias = target[4:] if explicit else target
+    identity = None if explicit else _resolve_outbound(alias)
     if identity is None:
-        return {"target": target, "status": "unsupported", "manager": "",
-                "metadata": "local_cache", "packages": [], "truncated": False}
+        profiles = _managed_profiles()
+        if alias not in profiles:
+            return {"target": target, "status": "unsupported", "manager": "",
+                    "metadata": "local_cache", "packages": [], "truncated": False}
+        from . import ssh_packages
+        report = ssh_packages.check(alias, profiles[alias], full=True)
+        try:
+            ssh_packages.record(profiles[alias], report)
+        except OSError:
+            raise HostClientError("Package candidate cache unavailable") from None
+        return {"target": target, **report}
     try:
         report = _gateway_call(identity, {"operation": "package_check"})
     except HostClientError as error:
@@ -545,12 +712,36 @@ def package_check(target):
     return {"target": target, **report}
 
 
-def package_candidates(target):
+def _candidate_page(snapshot, offset):
+    if type(offset) is not int or offset < 0:
+        raise ValueError("Invalid candidate offset")
+    report = snapshot.get("report")
+    if not isinstance(report, dict):
+        return snapshot
+    rows = report["packages"]
+    # Bound both row count and serialized response size.
+    end = min(offset + 100, len(rows))
+    while end > offset and len(json.dumps(rows[offset:end], ensure_ascii=True)) > 40000:
+        end -= 1
+    if end == offset and offset < len(rows):
+        raise ValueError("Candidate exceeds page size")
+    return {**snapshot, "report": {**report, "packages": rows[offset:end],
+            "total": None if report["truncated"] else len(rows), "offset": offset,
+            "next_offset": end if end < len(rows) else None}}
+
+
+def package_candidates(target, offset=0):
     """Read durable Tune findings, without contacting or mutating the host."""
-    identity = _resolve_outbound(target)
+    explicit = isinstance(target, str) and target.startswith("ssh:")
+    alias = target[4:] if explicit else target
+    identity = None if explicit else _resolve_outbound(alias)
     if identity is None:
-        return {"target": target, "status": "unsupported", "report": None}
-    return {"target": target, **_gateway_call(identity, {"operation": "package_candidates"})}
+        profiles = _managed_profiles()
+        if alias not in profiles:
+            return {"target": target, "status": "unsupported", "report": None}
+        from . import ssh_packages
+        return {"target": target, **_candidate_page(ssh_packages.snapshot(profiles[alias]), offset)}
+    return {"target": target, **_gateway_call(identity, {"operation": "package_candidates", **({"offset": offset} if offset else {})})}
 
 
 def _is_package_job(request):
@@ -561,11 +752,12 @@ def _is_package_job(request):
     if not isinstance(job, str) or re.fullmatch(r"[a-f0-9]{32}", job) is None:
         return False
     if operation == "package_job_status":
-        return set(request) == {"operation", "job_id"}
+        return (set(request) <= {"operation", "job_id", "offset"}
+                and ("offset" not in request or (type(request["offset"]) is int and request["offset"] >= 0)))
     if operation != "package_job" or set(request) != {"operation", "job_id", "action", "all", "packages"}:
         return False
     names, all_packages = request["packages"], request["all"]
-    if (type(all_packages) is not bool or not isinstance(names, list) or len(names) > 100
+    if (type(all_packages) is not bool or not isinstance(names, list)
             or any(not isinstance(n, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.:-]{0,159}", n) is None
                    for n in names) or len(set(names)) != len(names)):
         return False
@@ -579,22 +771,38 @@ def package_job(target, job_id, action, all, packages):
                "all": all, "packages": packages}
     if not _is_package_job(request):
         raise ValueError("Invalid host package job")
-    identity = _resolve_outbound(target)
+    explicit = target.startswith("ssh:")
+    alias = target[4:] if explicit else target
+    identity = None if explicit else _resolve_outbound(alias)
     if identity is None:
-        raise HostClientError("Native outbound agent is required")
+        profiles = _managed_profiles()
+        if alias not in profiles:
+            raise HostClientError("Unknown managed SSH target")
+        from . import ssh_package_jobs
+        return {"target": target, **ssh_package_jobs.start(alias, profiles[alias], request)}
     result = _gateway_call(identity, request)
     if result != {"status": "accepted", "job_id": job_id}:
         raise HostClientError("Host package job acceptance unknown")
     return {"target": target, **result}
 
 
-def package_job_status(target, job_id):
+def package_job_status(target, job_id, offset=0):
     request = {"operation": "package_job_status", "job_id": job_id}
+    if type(offset) is not int or offset < 0:
+        raise ValueError("Invalid package result offset")
     if not _is_package_job(request):
         raise ValueError("Invalid host package job id")
-    identity = _resolve_outbound(target)
+    explicit = target.startswith("ssh:")
+    alias = target[4:] if explicit else target
+    identity = None if explicit else _resolve_outbound(alias)
     if identity is None:
-        raise HostClientError("Native outbound agent is required")
+        profiles = _managed_profiles()
+        if alias not in profiles:
+            raise HostClientError("Unknown managed SSH target")
+        from . import ssh_package_jobs
+        return {"target": target, **ssh_package_jobs.status(alias, profiles[alias], job_id, offset)}
+    if offset:
+        request["offset"] = offset
     result = _gateway_call(identity, request)
     if result.get("job_id") != job_id or result.get("status") not in (
         "queued", "running", "invalid", "unsupported", "refreshed", "failed", "unconfirmed",
@@ -604,8 +812,12 @@ def package_job_status(target, job_id):
 
 
 def _package_job_args(args, status=False):
-    if not isinstance(args, dict) or not isinstance(args.get("target"), str) or not _ALIAS.fullmatch(args["target"]):
+    if not isinstance(args, dict) or not isinstance(args.get("target"), str) or not _ALIAS.fullmatch(args["target"].removeprefix("ssh:")):
         return False
+    if status and "offset" in args:
+        if type(args["offset"]) is not int or args["offset"] < 0:
+            return False
+        args = {k: v for k, v in args.items() if k != "offset"}
     fields = {"target", "job_id"} if status else {"target", "job_id", "action", "all", "packages"}
     if set(args) != fields:
         return False
@@ -670,19 +882,29 @@ def host_agent_api_operations(environ=None):
              "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": _NATIVE_EXEC_MAX_TIMEOUT}},
             _valid_host_exec,
         ),)
-    if outbound:
-        provider["read"] += (op("package_check", "Read locally cached Linux package update candidates from an outbound agent; this never refreshes repositories or installs updates.", package_check, ("target",)),)
-        provider["read"] += (op("package_candidates", "Read persisted cached Linux package findings, last check and stale evidence without contacting the host.", package_candidates, ("target",)),)
+    if managed or outbound:
+        def package_op(name, description, fn, *, paged=False):
+            optional = {"offset": {"type": "integer", "minimum": 0}} if paged else {}
+            def valid(args):
+                return ("target" in args and set(args) <= {"target", *optional}
+                        and isinstance(args["target"], str)
+                        and _ALIAS.fullmatch(args["target"].removeprefix("ssh:")) is not None
+                        and ("offset" not in args or (type(args["offset"]) is int and args["offset"] >= 0)))
+            return (name, description, fn, {"target": {"type": "string"}}, optional, valid)
+        provider["read"] += (package_op("package_check", "Read locally cached Linux package update candidates over an agent or managed SSH, without refreshing or installing.", package_check),)
+        provider["read"] += (package_op("package_candidates", "Read persisted cached Linux package findings without contacting the host.", package_candidates, paged=True),)
+    if managed or outbound:
         provider["read"] += (("package_job_status", "Read the native on-demand host package job result by its exact id.",
                               package_job_status, {"target": {"type": "string"}, "job_id": {"type": "string"}},
-                              {}, lambda args: _package_job_args(args, status=True)),)
+                              {"offset": {"type": "integer", "minimum": 0}}, lambda args: _package_job_args(args, status=True)),)
         provider["write"] = provider.get("write", ()) + (
-            ("package_job", "Refresh native Linux repository metadata or explicitly update selected/all installed packages on one outbound host agent. No automatic reboot or distribution upgrade.",
+            ("package_job", "Refresh native Linux repository metadata or explicitly update selected/all installed packages on one outbound agent or refresh one managed SSH host. No automatic reboot or distribution upgrade.",
              package_job, {"target": {"type": "string"}, "job_id": {"type": "string"},
                            "action": {"type": "string", "enum": ["refresh", "apply"]},
-                           "all": {"type": "boolean"}, "packages": {"type": "array", "maxItems": 100, "items": {"type": "string"}}},
+                           "all": {"type": "boolean"}, "packages": {"type": "array", "items": {"type": "string"}}},
              {}, _package_job_args),
         )
+    if outbound:
         provider["read"] += (("observation_events", "Read recent events captured by an outbound agent.", observation_events,
                               {"target": {"type": "string"}},
                               {"watch_id": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}},
@@ -692,7 +914,7 @@ def host_agent_api_operations(environ=None):
              start_observation, {"target": {"type": "string"}, "unit": {"type": "string"}},
              {"duration_seconds": {"type": "integer", "minimum": 1, "maximum": 86400}}, _observe_args),
         )
-    if outbound:
+    if outbound or managed:
         provider["read"] += (_file_descriptor("file_read", "Read a regular file as base64 from an outbound host agent.", file_read),)
         provider["write"] = provider.get("write", ()) + (
             _file_descriptor("file_write", "Write base64 bytes to a regular file on an outbound host agent. "
@@ -1012,7 +1234,9 @@ def _is_service_status(request):
 def _agent_operation(request):
     from .agent_update import _VERSION, matches
 
-    if request in ({"operation": "health"}, {"operation": "host_profile"}, {"operation": "package_check"}, {"operation": "package_worker"}) or _is_service_status(request) or agent_observation.is_start(request) or _is_file_transfer(request) or _is_package_job(request) or _is_native_exec(request):
+    if (isinstance(request, dict) and request.get("operation") == "package_check" and set(request) in ({"operation", "offset"}, {"operation", "offset", "revision"}) and type(request.get("offset")) is int and request["offset"] >= 0 and ("revision" not in request or (isinstance(request["revision"], str) and re.fullmatch(r"[a-f0-9]{64}", request["revision"])))):
+        return
+    if request in ({"operation": "health"}, {"operation": "host_profile"}, {"operation": "package_check"}, {"operation": "package_worker"}) or _is_service_status(request) or agent_observation.is_start(request) or _is_file_transfer(request) or _is_package_job(request) or _is_native_exec(request) or _is_docker_request(request):
         return
     if isinstance(request, dict) and request.get("operation") in ("update", "update_confirm"):
         keys = {"operation", "version", "sha256"}
@@ -1139,7 +1363,7 @@ class AgentGateway:
                 if _is_native_exec(request) and reply.get("error") == "unsupported host-agent request":
                     raise HostClientError("Installed agent does not support native host commands")
                 if _is_file_transfer(request) and reply.get("error") == "unsupported host-agent request":
-                    raise HostClientError("Installed agent does not support native file transfer")
+                    raise HostClientError("Installed agent does not support guarded file operations" if request["operation"] in ("file_effect", "file_create_guarded", "file_change_guarded") else "Installed agent does not support native file transfer")
                 if _is_package_job(request) and not isinstance(reply.get("result"), dict):
                     error = reply.get("error")
                     reasons = {"unsupported host-agent request": "Installed agent does not support native package jobs",
@@ -1384,7 +1608,7 @@ def _gateway_call(agent_id, request, *, environ=None):
         if reply == {"error": "Installed agent does not support native host commands"}:
             raise HostClientError("Installed agent does not support native host commands")
         if reply == {"error": "Installed agent does not support native file transfer"}:
-            raise HostClientError("Installed agent does not support native file transfer")
+            raise HostClientError("Installed agent does not support guarded file operations" if request["operation"] in ("file_effect", "file_create_guarded", "file_change_guarded") else "Installed agent does not support native file transfer")
         if reply == {"error": "No complete connected agent installation release could be confirmed"}:
             raise HostClientError("No complete connected agent installation release could be confirmed")
         if reply == {"error": "Agent not connected"}:
@@ -1502,10 +1726,15 @@ async def serve_agent_gateway(registry, *, bind, port, tls, socket_path, artifac
             elif (isinstance(request, dict) and set(request)=={"operation","job_id"}
                   and request["operation"]=="uninstall_status"):
                 reply = registry.uninstalls.get(identity, request["job_id"])
-            elif request == {"operation": "package_candidates"}:
-                reply = tune.snapshot(identity)
+            elif (isinstance(request, dict) and request.get("operation") == "package_candidates"
+                  and set(request) in ({"operation"}, {"operation", "offset"})):
+                reply = _candidate_page(tune.snapshot(identity), request.get("offset", 0))
             elif request == {"operation": "package_check"}:
-                reply = await tune.refresh(identity, force=True)
+                report = await tune.refresh(identity, force=True)
+                reply = dict(report)
+                if len(report["packages"]) > 100:
+                    reply["packages"] = report["packages"][:100]
+                    reply["truncated"] = True
             elif request == {"operation": "installer_release"}:
                 source = None if artifact_cache is None else getattr(artifact_cache, "resolve_ref", None)
                 if source is None:
@@ -1529,12 +1758,12 @@ async def serve_agent_gateway(registry, *, bind, port, tls, socket_path, artifac
                     except ArtifactUnavailable:
                         raise HostClientError("No complete connected agent installation release could be confirmed") from None
             elif (request in ({"operation": "health"}, {"operation": "package_check"}, {"operation": "package_worker"}) or _is_service_status(request)
-                    or agent_observation.is_start(request) or _is_file_transfer(request) or _is_package_job(request) or _is_native_exec(request)):
+                    or agent_observation.is_start(request) or _is_file_transfer(request) or _is_package_job(request) or _is_native_exec(request) or _is_docker_request(request)):
                 reply = await gateway.request(identity, request)
                 if tune_webhook_jobs is not None and _is_package_job(request):
                     try:
                         tune_webhook_jobs.accepted(identity, request, reply)
-                        if request["operation"] == "package_job_status":
+                        if request["operation"] == "package_job_status" and not request.get("offset"):
                             tune_webhook_jobs.observe(identity, reply)
                     except (OSError, sqlite3.Error, ValueError, platform_webhooks.webhook_out.WebhookError):
                         logging.getLogger(__name__).warning("Outgoing Tune package job evidence unavailable")
@@ -1838,8 +2067,131 @@ echo 'Agent and on-demand updater installed. Verify connected status in Thelyn.'
 '''
 
 
+# The download and ELF checks are shared with the fresh installer.
+_AGENT_REPAIR = _AGENT_BOOTSTRAP.split('for path in "$app"', 1)[0] + r'''
+[ -d "$app" ] && [ ! -L "$app" ] && [ -d "$state" ] && [ ! -L "$state" ] &&
+[ -f "$state/identity.json" ] && [ ! -L "$state/identity.json" ] &&
+[ -f "$unit" ] && [ ! -L "$unit" ] || {
+    echo 'A complete existing agent installation is required.' >&2; exit 1;
+}
+[ "$(systemctl show -p User --value "${unit##*/}")" = "$agent_user" ] &&
+[ "$(id -u "$agent_user")" -ne 0 ] || {
+    echo 'The selected account does not match the existing agent service.' >&2; exit 1;
+}
+for path in "$app/rootine-host-agent" "$app/rootine-agent-updater" "$app/owned-files.json" "$app/installer-files.json" "$app/rootine-host-agent.new" "$app/rootine-agent-updater.new" "$package_unit" "$package_path" "$updater_unit" "$updater_path"; do
+    [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -f "$path" ]; } || {
+        echo 'Unsafe installation path.' >&2; exit 1;
+    }
+done
+[ ! -e "$app/rootine-host-agent.new" ] && [ ! -e "$app/rootine-agent-updater.new" ] || {
+    echo 'A staging file already exists.' >&2; exit 1;
+}
+[ -f "$app/rootine-host-agent" ] && [ -f "$updater_unit" ] && [ -f "$updater_path" ] || {
+    echo 'Existing agent updater configuration is incomplete.' >&2; exit 1;
+}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+''' + _AGENT_BOOTSTRAP.split('set --\nif [ -n "$ca_pem" ]', 1)[1].split('if ! getent passwd "$agent_user"', 1)[0].join(('set --\nif [ -n "$ca_pem" ]', '')) + r'''
+chmod 0755 "$work" "$work/agent" "$work/updater"
+release_version=$(runuser -u "$agent_user" -- "$work/agent" --version)
+updater_version=$(runuser -u "$agent_user" -- "$work/updater" --version)
+printf '%s\n' "$release_version" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$' &&
+[ "${#release_version}" -le 64 ] && [ "$release_version" = "$updater_version" ] || {
+    echo 'Agent and updater release versions do not match.' >&2; exit 1;
+}
+if [ -n "$inventory_version" ] && { [ "$inventory_version" != "$release_version" ] || [ "$inventory_platform" != "$release_platform" ]; }; then
+    echo 'Agent artifact version or platform does not match the selected release inventory.' >&2; exit 1
+fi
+"$work/updater" --supports-package-jobs >/dev/null 2>&1 || {
+    echo 'The selected updater does not support package jobs.' >&2; exit 1;
+}
+# Do not interrupt a privileged job or replace a queued request.
+for job in update-request.json package-request.json package-active.json; do
+    [ ! -e "$state/$job" ] && [ ! -L "$state/$job" ] || {
+        echo 'An updater or package job is pending.' >&2; exit 1;
+    }
+done
+for service in homelab-commander-agent-update.service homelab-commander-agent-packages.service; do
+    if systemctl is-active --quiet "$service"; then
+        echo 'An updater or package job is active.' >&2; exit 1
+    fi
+done
+mkdir "$work/backup"
+files="$app/rootine-host-agent $app/rootine-agent-updater $app/owned-files.json $app/installer-files.json $package_unit $package_path"
+i=0
+for path in $files; do
+    i=$((i + 1))
+    if [ -e "$path" ]; then cp -p -- "$path" "$work/backup/$i"; fi
+done
+agent_active=0
+systemctl is-active --quiet "${unit##*/}" && agent_active=1 || :
+updater_active=0
+systemctl is-active --quiet "${updater_path##*/}" && updater_active=1 || :
+package_enabled=0
+package_active=0
+systemctl is-enabled --quiet "${package_path##*/}" && package_enabled=1 || :
+systemctl is-active --quiet "${package_path##*/}" && package_active=1 || :
+changed=0
+rollback() {
+    result=$?
+    trap - EXIT
+    if [ "$result" -ne 0 ] && [ "$changed" -eq 1 ]; then
+        systemctl stop "${package_path##*/}" "${unit##*/}" >/dev/null 2>&1 || :
+        i=0
+        for path in $files; do
+            i=$((i + 1))
+            if [ -e "$work/backup/$i" ]; then cp -p -- "$work/backup/$i" "$path" || echo "Rollback failed: $path" >&2
+            else rm -f -- "$path" || echo "Rollback failed: $path" >&2; fi
+        done
+        systemctl daemon-reload || echo 'Rollback daemon reload failed.' >&2
+        if [ "$package_enabled" -eq 0 ]; then systemctl disable "${package_path##*/}" >/dev/null 2>&1 || :; fi
+        if [ "$package_active" -eq 1 ]; then systemctl start "${package_path##*/}" || echo 'Rollback package path start failed.' >&2; fi
+        if [ "$updater_active" -eq 1 ]; then systemctl start "${updater_path##*/}" || echo 'Rollback updater path start failed.' >&2; fi
+        if [ "$agent_active" -eq 1 ]; then systemctl start "${unit##*/}" || echo 'Rollback agent start failed.' >&2; fi
+        echo 'Upgrade failed; previous installation restored where possible.' >&2
+    fi
+    rm -f -- "$app/rootine-host-agent.new" "$app/rootine-agent-updater.new"
+    rm -rf -- "$work"
+    exit "$result"
+}
+trap rollback EXIT
+changed=1
+systemctl stop "${unit##*/}"
+if [ "$updater_active" -eq 1 ]; then systemctl stop "${updater_path##*/}"; fi
+if [ "$package_active" -eq 1 ]; then systemctl stop "${package_path##*/}"; fi
+for job in update-request.json package-request.json package-active.json; do
+    [ ! -e "$state/$job" ] && [ ! -L "$state/$job" ] || { echo 'A job appeared during shutdown.' >&2; exit 1; }
+done
+for service in homelab-commander-agent-update.service homelab-commander-agent-packages.service; do
+    if systemctl is-active --quiet "$service"; then echo 'A job started during shutdown.' >&2; exit 1; fi
+done
+install -m 0755 "$work/agent" "$app/rootine-host-agent.new"
+mv -f -- "$app/rootine-host-agent.new" "$app/rootine-host-agent"
+install -m 0755 "$work/updater" "$app/rootine-agent-updater.new"
+mv -f -- "$app/rootine-agent-updater.new" "$app/rootine-agent-updater"
+printf '%s\n' "$package_unit_template" > "$package_unit"
+printf '%s\n' "$package_path_template" > "$package_path"
+chmod 0644 "$package_unit" "$package_path"
+printf '{"schema_version":1,"version":"%s","platform":"%s","files":[{"path":"rootine-host-agent","sha256":"%s"}]}\n' "$release_version" "$release_platform" "$digest" > "$app/owned-files.json"
+agent_unit_digest=$(sha256sum -- "$unit" | cut -d ' ' -f 1)
+updater_unit_digest=$(sha256sum -- "$updater_unit" | cut -d ' ' -f 1)
+updater_path_digest=$(sha256sum -- "$updater_path" | cut -d ' ' -f 1)
+package_unit_digest=$(sha256sum -- "$package_unit" | cut -d ' ' -f 1)
+package_path_digest=$(sha256sum -- "$package_path" | cut -d ' ' -f 1)
+printf '{"schema_version":1,"install_version":"%s","platform":"%s","files":[{"path":"rootine-agent-updater","sha256":"%s"},{"path":"homelab-commander-agent.service","sha256":"%s"},{"path":"homelab-commander-agent-update.service","sha256":"%s"},{"path":"homelab-commander-agent-update.path","sha256":"%s"},{"path":"homelab-commander-agent-packages.service","sha256":"%s"},{"path":"homelab-commander-agent-packages.path","sha256":"%s"}]}\n' "$release_version" "$release_platform" "$updater_digest" "$agent_unit_digest" "$updater_unit_digest" "$updater_path_digest" "$package_unit_digest" "$package_path_digest" > "$app/installer-files.json"
+systemctl daemon-reload
+if [ "$updater_active" -eq 1 ]; then systemctl start "${updater_path##*/}"; fi
+systemctl start "${unit##*/}"
+systemctl enable --now "${package_path##*/}"
+systemctl is-active --quiet "${unit##*/}"
+systemctl is-active --quiet "${package_path##*/}"
+echo 'Agent and package worker upgraded. Verify connected status in Thelyn.'
+'''
+
+
 def render_agent_install(*, server, bundle_url, digest, updater_url, updater_digest,
-                         user, ca_pem, code, inventory=None):
+                         user, ca_pem, code=None, inventory=None, repair=False):
     from shlex import quote
     from urllib.parse import urlsplit
     for value, must_origin in ((server, True), (bundle_url, False), (updater_url, False)):
@@ -1860,14 +2212,15 @@ def render_agent_install(*, server, bundle_url, digest, updater_url, updater_dig
         raise ValueError("invalid service account")
     if ca_pem and ("-----BEGIN CERTIFICATE-----" not in ca_pem or "PRIVATE KEY" in ca_pem):
         raise ValueError("expected a public CA certificate")
-    _decode_link(code, 32)
+    if not repair:
+        _decode_link(code, 32)
     ca_pem = ca_pem or ""
     delimiter = "ROOTINE_AGENT_INSTALL"
     while delimiter in ca_pem.splitlines():
         delimiter += "_"
     settings = dict(server=server, binary_url=bundle_url, digest=digest,
                     updater_url=updater_url, updater_digest=updater_digest,
-                    agent_user=user, ca_pem=ca_pem, pairing_code=code)
+                    agent_user=user, ca_pem=ca_pem, pairing_code=code or "")
     settings.update(inventory_version="", inventory_platform="")
     # Fixed release packaging definitions; never request-selected content.
     settings["updater_unit_template"] = '[Unit]\nDescription=Apply one explicitly staged Thelyn Host Agent update\n\n[Service]\nType=oneshot\nExecStart=/opt/homelab-commander-agent/rootine-agent-updater --system-worker\nExecStopPost=/opt/homelab-commander-agent/rootine-agent-updater --system-recover\nTimeoutStartSec=90\nTimeoutStopSec=45'
@@ -1885,7 +2238,8 @@ def render_agent_install(*, server, bundle_url, digest, updater_url, updater_dig
             raise ValueError("invalid selected agent release inventory")
         settings.update(inventory_version=inventory["version"], inventory_platform=inventory["platform"])
     assignments = "\n".join(f"{key}={quote(value)}" for key, value in settings.items())
-    return f"sudo sh <<'{delimiter}'\n{assignments}\n{_AGENT_BOOTSTRAP}{delimiter}\n"
+    script = _AGENT_REPAIR if repair else _AGENT_BOOTSTRAP
+    return f"sudo sh <<'{delimiter}'\n{assignments}\n{script}{delimiter}\n"
 
 
 def gateway_main(argv=None):
@@ -1909,6 +2263,11 @@ def gateway_main(argv=None):
     pair.add_argument("--user")
     pair.add_argument("--ca-file", type=Path)
     pair.add_argument("--inventory-file", type=Path)
+    repair = commands.add_parser("repair", help="render an upgrade/repair command for an existing agent")
+    for flag in ("server", "bundle-url", "bundle-sha256", "updater-url", "updater-sha256", "user"):
+        repair.add_argument("--" + flag, required=True)
+    repair.add_argument("--ca-file", type=Path)
+    repair.add_argument("--inventory-file", type=Path)
     serve = commands.add_parser("serve")
     serve.add_argument("--bind", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=18444)
@@ -1938,6 +2297,13 @@ def gateway_main(argv=None):
         if db.is_symlink():
             raise ValueError("unsafe agent database path")
         registry = AgentRegistry(db)
+        if args.command == "repair":
+            options = dict(server=args.server, bundle_url=args.bundle_url, digest=args.bundle_sha256,
+                           updater_url=args.updater_url, updater_digest=args.updater_sha256,
+                           user=args.user, ca_pem=args.ca_file.read_text() if args.ca_file else None,
+                           inventory=json.loads(args.inventory_file.read_text()) if args.inventory_file else None)
+            print(render_agent_install(repair=True, **options), end="")
+            return 0
         if args.command == "pair":
             if any((args.server, args.bundle_url, args.bundle_sha256, args.updater_url,
                     args.updater_sha256, args.user, args.ca_file, args.inventory_file)):

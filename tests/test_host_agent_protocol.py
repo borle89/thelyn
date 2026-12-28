@@ -231,7 +231,7 @@ class GuestExecTest(unittest.TestCase):
             provider = client.host_agent_api_operations()
         self.assertNotIn("guest_exec", {op[0] for op in provider["read"]})
         self.assertIn("guest_logs", {op[0] for op in provider["read"]})
-        self.assertEqual({op[0] for op in provider["write"]}, {"guest_exec", "host_exec"})
+        self.assertEqual({op[0] for op in provider["write"]}, {"guest_exec", "host_exec", "file_write", "package_job"})
         tools = {t.name: t for t in api_tools(Tool, {"host-agent": provider})}
         routes = bindings(tools)
         route = routes[("operation_execute", "host-agent.guest_exec")]

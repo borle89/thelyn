@@ -15,7 +15,7 @@ homelab-commander-mcp
 
 Configure the command as a local stdio server in your MCP client. It opens no network port. Without additional policy or an approval service, access depends on the local launch context and configuration. Existing installations with a Thelyn identity, policy, or approval socket keep using that configuration. Audit events go to stderr by default unless an audit destination is configured.
 
-The six MCP tools are `operation_discover`, `operation_query`, `operation_execute`, `operation_job`, `operation_transfer`, and `operation_configure`. Use `operation_discover` to find available modules, actions, and inputs. Pass the action name as `operation` and its inputs as `parameters` to the other tools.
+The six MCP tools are `operation_discover`, `operation_query`, `operation_execute`, `operation_job`, `operation_transfer`, and `operation_configure`. Use `operation_discover` to find available modules, actions, and inputs, and prefer a matching structured operation over a generic command or shell. Pass the action name as `operation` and its inputs as `parameters` to the other tools.
 
 ## Manage Proxmox
 
@@ -162,7 +162,7 @@ This is a write-capable operation using existing permissions, with no command al
 
 ### Run administrative commands
 
-Through `operation_execute`, use `host-agent.host_exec` on a discovered native outbound Agent or managed SSH host, `host-agent.guest_exec` in a selected LXC or QEMU guest, or `docker.docker_exec_container` in a running Docker container. Pass the program and arguments in `argv`. For `host-agent.host_exec` you may instead pass an explicit `shell` script, with optional working directory (`cwd`), environment overrides (`env`) and `timeout_seconds`. Native execution runs under the existing Agent service identity and central action policy; there is no SSH fallback or separate Agent ACL. It reports distinct exit, stdout/stderr, timeout and unconfirmed results. Other target execution operations retain their existing argv contract. See [native Host Agent execution](../hostagent/README.md#general-native-command-and-shell-execution).
+When no suitable structured operation is available, generic execution is a separate `shell.command` policy action and can exercise the target execution identity’s full privileges. Arbitrary argv or scripts are not reliably classified by their effects. Through `operation_execute`, use `host-agent.host_exec` on a discovered native outbound Agent or managed SSH host, `host-agent.guest_exec` in a selected LXC or QEMU guest, or `docker.docker_exec_container` in a running Docker container. Pass the program and arguments in `argv`. For `host-agent.host_exec` you may instead pass an explicit `shell` script, with optional working directory (`cwd`), environment overrides (`env`) and `timeout_seconds`. Native execution runs under the existing Agent service identity and central action policy; there is no SSH fallback or separate Agent ACL. It reports distinct exit, stdout/stderr, timeout and unconfirmed results. Other target execution operations retain their existing argv contract. See [native Host Agent execution](../hostagent/README.md#general-native-command-and-shell-execution).
 
 Existing authentication and write permissions apply, without command lists. The non-interactive call reports output and the confirmed exit status. If the connection drops, verify the result before repeating the command.
 

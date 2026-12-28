@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -50,6 +51,41 @@ def port(value):
     return value
 
 
+# Restrict the direct HTTP listener to a single LAN or loopback IPv4 address.
+LAN_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def bind_address(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ipaddress.AddressValueError as error:
+        raise ValueError("Address must be a LAN or loopback IPv4 address") from error
+    if not (address.is_loopback or any(address in network for network in LAN_NETWORKS)):
+        raise ValueError("Address must be a LAN or loopback IPv4 address")
+    return str(address)
+
+
+def detect_address():
+    """Select an unambiguous private address on an interface with a default route."""
+    try:
+        routes = json.loads(run(["ip", "-j", "-4", "route", "show", "default"], capture=True).stdout)
+        addresses = json.loads(run(["ip", "-j", "-4", "address", "show", "up"], capture=True).stdout)
+        devices = {route.get("dev") for route in routes}
+        candidates = set()
+        for interface in addresses:
+            if interface.get("ifname") not in devices:
+                continue
+            for info in interface.get("addr_info", []):
+                address = ipaddress.IPv4Address(info["local"])
+                if info.get("scope") == "global" and any(address in network for network in LAN_NETWORKS):
+                    candidates.add(str(address))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        raise ValueError("Cannot detect a LAN address; specify --address explicitly") from error
+    if len(candidates) != 1:
+        raise ValueError("Cannot select one LAN address; specify --address explicitly (127.0.0.1 for loopback)")
+    return candidates.pop()
+
+
 def new_path(path):
     path = Path(path).absolute()
     if path.resolve() != path or len(path.parts) < 3 or path.exists() or path.is_symlink():
@@ -74,7 +110,7 @@ def private_file(path, content):
 
 
 def prepare(root, state, project, core_image, http_image, web_port, mcp_port,
-            docker_socket=None, *, source=SOURCE):
+            docker_socket=None, *, address="127.0.0.1", source=SOURCE):
     """Populate only a new deployment directory, retaining the existing overlay contracts."""
     root.mkdir(mode=0o755)
     root.chmod(0o755)
@@ -106,10 +142,11 @@ def prepare(root, state, project, core_image, http_image, web_port, mcp_port,
         "COMMANDER_WEB_UI_STATE_DIR": root / "web-state",
         "COMMANDER_WEB_UI_TARGET_PROFILES_DIR": root / "api-targets",
         "COMMANDER_WEB_UI_PUBLISH_PORT": web_port,
-        "COMMANDER_HTTP_PUBLISH_IP": "127.0.0.1",
+        "COMMANDER_WEB_UI_PUBLISH_IP": address,
+        "COMMANDER_HTTP_PUBLISH_IP": address,
         "COMMANDER_HTTP_PUBLISH_PORT": mcp_port,
-        "COMMANDER_HTTP_AUTHORITY": f"127.0.0.1:{mcp_port}",
-        "COMMANDER_MCP_LOCAL_URL": f"http://127.0.0.1:{mcp_port}/mcp",
+        "COMMANDER_HTTP_AUTHORITY": f"{address}:{mcp_port}",
+        "COMMANDER_MCP_LOCAL_URL": f"http://{address}:{mcp_port}/mcp",
         "COMMANDER_HTTP_CREDENTIAL_FILE": root / "http-credential",
         "COMMANDER_UNINSTALL_STATE_DIR": state,
         "COMMANDER_HISTORY_DB": "/var/lib/commander/history/history.sqlite",
@@ -218,7 +255,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def probe_mcp(opener, mcp_port, token):
+def probe_mcp(opener, mcp_port, token, *, address="127.0.0.1"):
     """Exercise the actual authenticated HTTP MCP transport, not only its listener."""
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
@@ -229,7 +266,7 @@ def probe_mcp(opener, mcp_port, token):
             data["id"] = ident
         if params is not None:
             data["params"] = params
-        request = urllib.request.Request(f"http://127.0.0.1:{mcp_port}/mcp", headers=headers,
+        request = urllib.request.Request(f"http://{address}:{mcp_port}/mcp", headers=headers,
                                          data=json.dumps(data).encode())
         with opener.open(request, timeout=3) as response:
             if response.headers.get("Mcp-Session-Id"):
@@ -273,7 +310,7 @@ def probe_mcp(opener, mcp_port, token):
         raise ValueError("MCP core query failed")
 
 
-def verify_services(root, web_port, mcp_port, *, timeout=60):
+def verify_services(root, web_port, mcp_port, *, address="127.0.0.1", timeout=60):
     # The generated credential stays in its local protected file and memory.
     # Neither a proxy nor an HTTP redirect may receive it.
     token = (root / "http-credential").read_text(encoding="ascii").strip()
@@ -281,10 +318,10 @@ def verify_services(root, web_port, mcp_port, *, timeout=60):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            with opener.open(f"http://127.0.0.1:{web_port}/health", timeout=3) as response:
+            with opener.open(f"http://{address}:{web_port}/health", timeout=3) as response:
                 if response.status != 200:
                     raise ValueError("Web unavailable")
-            probe_mcp(opener, mcp_port, token)
+            probe_mcp(opener, mcp_port, token, address=address)
             # Verify actual Web-to-Core socket as well as both listening services.
             proof = compose(root, "exec", "-T", "web-ui", "python", "-c",
                             "import os; from homelab_commander.web_core_reads import actions; "
@@ -302,6 +339,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="New installation directory")
     parser.add_argument("--project", default="thelyn", help="Unique Docker Compose project name")
+    parser.add_argument("--address", help="LAN IPv4 address to bind both services (or 127.0.0.1 for loopback)")
     parser.add_argument("--web-port", type=port, default=18544)
     parser.add_argument("--mcp-port", type=port, default=18543)
     parser.add_argument("--local-docker", action="store_true", help="Connect this Docker Engine as the first target")
@@ -327,13 +365,14 @@ def main(argv=None):
         socket = args.docker_socket.absolute() if args.local_docker else None
         if socket is not None and not stat.S_ISSOCK(socket.stat().st_mode):
             raise ValueError("The selected Docker socket is not an existing Unix socket")
+        address = bind_address(args.address) if args.address else detect_address()
         run(["docker", "info"], capture=True)
         run(["docker", "compose", "version"], capture=True)
         version = tomllib.loads((SOURCE / "pyproject.toml").read_text())["project"]["version"]
         tag = version + "-" + secrets.token_hex(5)
         core = args.core_image or f"thelyn-local/core:{tag}"
         http = args.http_image or f"thelyn-local/http:{tag}"
-        prepare(root, state, args.project, core, http, args.web_port, args.mcp_port, socket)
+        prepare(root, state, args.project, core, http, args.web_port, args.mcp_port, socket, address=address)
         config = json.loads(compose(root, "config", "--format", "json", capture=True).stdout)
         check_new_project(args.project, config)
         manifest = ownership(root, config, args.project)
@@ -345,10 +384,11 @@ def main(argv=None):
         capture_inventory(root)
         provision(root, state, manifest, automatic=not args.manual_uninstall_worker)
         start_services(root)
-        verify_services(root, args.web_port, args.mcp_port)
+        verify_services(root, args.web_port, args.mcp_port, address=address)
         bootstrap(root)
-        print(f"Web and authenticated MCP are ready. Open http://127.0.0.1:{args.web_port}/setup.")
-        print(f"MCP: http://127.0.0.1:{args.mcp_port}/mcp. Deployment directory: {root}")
+        print(f"Web listener: http://{address}:{args.web_port}/setup")
+        print("For browser sign-in use HTTPS or an SSH tunnel to localhost; LAN HTTP is not secure.")
+        print(f"MCP: http://{address}:{args.mcp_port}/mcp. Deployment directory: {root}")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         # Captured subprocess output can contain deployment details. Report

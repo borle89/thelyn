@@ -77,11 +77,20 @@ def read_docker_targets(environ=None):
     for name, cfg in targets.items():
         if (not _TARGET_NAME.fullmatch(name) or not isinstance(cfg, dict)
                 or set(cfg) - {"socket", "url", "ca_file", "client_cert_file", "client_key_file",
-                               "compose_project", "compose_rendered", "compose_file"}
-                or ("socket" in cfg) == ("url" in cfg)):
+                               "compose_project", "compose_rendered", "compose_file", "host", "remote_socket"}
+                or sum(key in cfg for key in ("socket", "url", "host")) != 1):
             raise DockerError("Invalid Docker target configuration")
         tls_fields = {"ca_file", "client_cert_file", "client_key_file"} & cfg.keys()
-        if "socket" in cfg:
+        if "host" in cfg:
+            if (not isinstance(cfg["host"], str)
+                    or not re.fullmatch(r"(?:ssh|agent):[A-Za-z0-9][A-Za-z0-9_.-]*", cfg["host"])
+                    or not _absolute_path(cfg.get("remote_socket")) or tls_fields
+                    or not cfg.get("compose_project") or not _absolute_path(cfg.get("compose_file"))
+                    or "compose_rendered" in cfg):
+                raise DockerError("Invalid remote Docker Compose target")
+        elif "remote_socket" in cfg:
+            raise DockerError("Invalid remote Docker socket")
+        elif "socket" in cfg:
             if not _absolute_path(cfg["socket"]) or tls_fields:
                 raise DockerError("Invalid Docker target socket")
         else:
@@ -93,6 +102,8 @@ def read_docker_targets(environ=None):
                 not isinstance(cfg["compose_project"], str)
                 or not PROJECT_NAME.fullmatch(cfg["compose_project"])):
             raise DockerError("Invalid Docker target Compose project")
+        if "compose_file" in cfg and not _absolute_path(cfg["compose_file"]):
+            raise DockerError("Invalid Docker target Compose path")
         if "compose_rendered" in cfg and (
                 "compose_project" not in cfg or not _absolute_path(cfg["compose_rendered"])):
             raise DockerError("Invalid Docker target rendered Compose path")
@@ -119,6 +130,10 @@ class Docker:
     def __init__(self, socket_path: str | None = None) -> None:
         target = current_target("docker")
         self._https = None
+        self._remote = target if target and "host" in target else None
+        if self._remote:
+            self.socket_path = self._remote["remote_socket"]
+            return
         self._tls_config = target
         if target is not None:
             self.socket_path = target.get("socket")
@@ -149,6 +164,14 @@ class Docker:
         return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=context)
 
     def _request(self, method, path, expected, *, decode=True, payload=None):
+        if self._remote:
+            inspect_path = re.fullmatch(r"/containers/[a-f0-9]{64}/json", path)
+            lifecycle = re.fullmatch(r"/containers/[a-f0-9]{64}/(?:start|stop|restart(?:\?t=10)?)", path)
+            if payload is not None or not ((method == "GET" and (path.startswith("/containers/json?") or inspect_path))
+                                           or (method == "POST" and lifecycle)):
+                raise DockerError("Remote Docker request unavailable")
+            from .remote_compose import engine_list
+            return engine_list(self._remote, path, expected, decode, method=method)
         # Stop/restart wait for Docker's shutdown grace period.
         # Leave other operations on the short transport timeout.
         route = path.split("?", 1)[0]

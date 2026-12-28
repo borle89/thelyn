@@ -45,13 +45,14 @@ type Result struct {
 	NotApplied    int      `json:"not_applied"`
 	Unconfirmed   int      `json:"unconfirmed"`
 	Truncated     bool     `json:"truncated"`
+	NextOffset    *int     `json:"next_offset"`
 	Reboot        string   `json:"reboot"`
 }
 
 func ValidID(id string) bool { return jobPattern.MatchString(id) }
 
 func (r Request) Validate() error {
-	if !ValidID(r.JobID) || len(r.Packages) > 100 {
+	if !ValidID(r.JobID) {
 		return errors.New("invalid package request")
 	}
 	if r.Action == "refresh" {
@@ -241,9 +242,11 @@ func Execute(ctx context.Context, r Request, manager string, run Command) Result
 	}
 	known := map[string]Candidate{}
 	for _, c := range candidates {
-		if namePattern.MatchString(c.Name) {
-			known[c.Name] = c
+		if !namePattern.MatchString(c.Name) || known[c.Name].Name != "" {
+			result.Status = "candidate_unavailable"
+			return result
 		}
+		known[c.Name] = c
 	}
 	names := append([]string{}, r.Packages...)
 	if r.All {
@@ -264,7 +267,7 @@ func Execute(ctx context.Context, r Request, manager string, run Command) Result
 			return result
 		}
 		installed := version(ctx, manager, name, run)
-		if installed == "" || c.Available == "" {
+		if installed == "" || c.Available == "" || len(c.Available) > 180 {
 			result.Status = "candidate_unavailable"
 			return result
 		}
@@ -308,10 +311,6 @@ func Execute(ctx context.Context, r Request, manager string, run Command) Result
 		st = "unconfirmed"
 	}
 	result.Status = st
-	if len(result.Changes) > 100 {
-		result.Changes = result.Changes[:100]
-		result.Truncated = true
-	}
 	if manager == "apt" {
 		if _, err := os.Stat("/var/run/reboot-required"); err == nil {
 			result.Reboot = "required"

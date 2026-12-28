@@ -2,8 +2,10 @@ package agentupdate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"rootine/hostagent/internal/hostpackages"
+	"strings"
 	"testing"
 )
 
@@ -94,5 +96,31 @@ func TestPackageCrashAfterClaimNeverRepeats(t *testing.T) {
 	}
 	if res, e := PackageStatus(path, r.JobID); e != nil || res.Status != "unconfirmed" {
 		t.Fatal(res, e)
+	}
+}
+
+func TestLargePackageResultDurable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := hostpackages.Request{JobID: "0123456789abcdef0123456789abcdef", Action: "apply", All: true, Packages: []string{}}
+	if err := StagePackage(dir, req); err != nil {
+		t.Fatal(err)
+	}
+	err := WorkPackage(context.Background(), dir, func(_ context.Context, r hostpackages.Request) hostpackages.Result {
+		result := hostpackages.NewResult(r, "apt", "applied")
+		for i := 0; i < 2000; i++ {
+			result.Changes = append(result.Changes, hostpackages.Change{Name: fmt.Sprintf("pkg%04d", i), Before: strings.Repeat("1", 100), Candidate: "2", After: "2", Status: "applied"})
+		}
+		result.Changed = len(result.Changes)
+		return result
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := PackageStatus(dir, req.JobID)
+	if err != nil || len(got.Changes) != 2000 || got.Changed != 2000 {
+		t.Fatal(len(got.Changes), err)
 	}
 }

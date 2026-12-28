@@ -1,4 +1,5 @@
 """Exercise the actual six-tool dispatcher and Web update route with trusted wiring."""
+from dataclasses import replace
 from http.client import HTTPConnection
 from io import StringIO
 from pathlib import Path
@@ -13,7 +14,7 @@ from homelab_commander.policy_runtime import (
     Actor, DecisionAdapter, InvocationPolicy, PolicyStore, ResolvedOperation, Role, Scope,
 )
 from homelab_commander.server import Server
-from homelab_commander.tools import Tool
+from homelab_commander.tools import Tool, REGISTRY
 from homelab_commander.web_ui import OperatorAuth, make_server
 
 
@@ -56,7 +57,7 @@ class InvocationPolicyTest(unittest.TestCase):
     def mcp(self, guard=None, *, admitted=True):
         server = Server(None, registry=self.registry, audit=StringIO(),
                         local_tools=frozenset(self.registry) if admitted else frozenset(),
-                        local_writes=frozenset({"api_write"}), invocation_policy=guard)
+                        local_writes=frozenset(self.registry), invocation_policy=guard)
         server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fixture", "version": "1"}}})
         server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -104,6 +105,37 @@ class InvocationPolicyTest(unittest.TestCase):
                       {"agent_id":"lab-agent","job_id":self.job})
         self.assertFalse(read["isError"])
         self.assertEqual(self.calls[-1], ("status","lab-agent",self.job))
+
+    def test_structured_and_shell_dispatch_enforce_independent_actions(self):
+        def record(args):
+            self.calls.append(args)
+            return "{}"
+        power = replace(REGISTRY["proxmox_guest_power"], handler=record)
+        shell = Tool("docker_exec_container", "Execute in a container", {}, record,
+                     read_only=False, validate_arguments=lambda args: args == {"argv": ["restart"]})
+        self.registry = {power.name: power, shell.name: shell}
+        guard = InvocationPolicy(self.adapter, CLIENT,
+            lambda binding, params: ResolvedOperation(Scope.CONNECTED_SYSTEM, "fixture"))
+        server, invoke = self.mcp(guard)
+        power_binding = next(b for b in server.operation_bindings.values() if b.id == "proxmox.proxmox_guest_power")
+        shell_binding = next(b for b in server.operation_bindings.values() if b.id == "docker.docker_exec_container")
+        params = {"node": "fixture", "kind": "vm", "vmid": 100, "action": "start"}
+        def start():
+            return invoke(power_binding.id, power_binding.tool, params)
+        def execute():
+            return invoke(shell_binding.id, shell_binding.tool, {"argv": ["restart"]})
+        self.assertIn("approval required", start()["content"][0]["text"])
+        self.assertIn("approval required", execute()["content"][0]["text"])
+        state = self.store.set_action(OPERATOR, 0, "guest.start", ask=False)
+        self.assertFalse(start()["isError"])
+        self.assertIn("approval required", execute()["content"][0]["text"])
+        state = self.store.set_action(OPERATOR, state.revision, "guest.start", forbidden=True)
+        self.assertIn("operation forbidden", start()["content"][0]["text"])
+        state = self.store.set_action(OPERATOR, state.revision, "shell.command", ask=False)
+        self.assertFalse(execute()["isError"])
+        self.store.set_action(OPERATOR, state.revision, "shell.command", forbidden=True)
+        self.assertIn("operation forbidden", execute()["content"][0]["text"])
+        self.assertEqual(len(self.calls), 2)
 
     def test_legacy_path_unchanged_without_context(self):
         server, invoke = self.mcp()

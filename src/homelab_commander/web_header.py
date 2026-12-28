@@ -57,7 +57,7 @@ def versions(channel, snapshot, installed_version, t, *, commander_route):
         if fresh and any(isinstance(item, dict) and item.get("connection") == "connected"
                          and item.get("newer") is True for item in items):
             state = "update"
-        elif fresh and complete and all(item.get("newer") is False
+        elif fresh and complete and all(item.get("installation") == "complete" and item.get("newer") is False
                                         and version_key(item.get("available")) is not None for item in items):
             state = "current"
     return [core, row("Host-Agent", agent_version, state, "/operator/host-agents", detail)]

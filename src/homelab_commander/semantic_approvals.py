@@ -199,6 +199,15 @@ class SemanticApprovalQueue:
         return [{"job_id": row[0], **json.loads(row[1]), "expires_at": row[2],
                  "state": row[3]} for row in rows]
 
+    def history(self, operator: Actor) -> list[dict]:
+        """Existing queue states for operator display, without stored arguments."""
+        self._operator(operator)
+        with self._connect() as db:
+            self._expire(db, int(self.clock()))
+            rows = db.execute("SELECT id,request,expires,state FROM semantic_requests ORDER BY rowid DESC").fetchall()
+        return [{"job_id": row[0], **json.loads(row[1]), "expires_at": row[2],
+                 "state": row[3]} for row in rows]
+
     def approved_for(self, actor: Actor) -> list[str]:
         """Trusted continuation worker: only this current authenticated actor."""
         with self._connect() as db:

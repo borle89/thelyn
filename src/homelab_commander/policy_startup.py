@@ -123,7 +123,8 @@ class PolicyRuntime:
         if any(key in env for key in LEGACY_OPTIONS):
             return None, None
         registry = configured_registry(env)
-        if ("operation_job", "host-agent.package_job") not in bindings(registry):
+        if (not env.get("HOMELAB_COMMANDER_SSH_STATE") and
+                ("operation_job", "host-agent.package_job") not in bindings(registry)):
             return None, None
         if not env.get("HOMELAB_COMMANDER_AUDIT_FILE") and env.get("HOMELAB_COMMANDER_WEB_AUDIT_FILE"):
             env["HOMELAB_COMMANDER_AUDIT_FILE"] = env["HOMELAB_COMMANDER_WEB_AUDIT_FILE"]
@@ -131,13 +132,16 @@ class PolicyRuntime:
                                       "HOMELAB_COMMANDER_AUDIT_STDERR" in env)
                 else StreamSink(sys.stderr))
         try:
-            server = Server(None, operator.identity, registry=registry, audit=sink,
-                            local_tools=frozenset(registry),
-                            local_writes=frozenset(name for name, tool in registry.items() if not tool.read_only),
-                            invocation_policy=self.bind(operator,env),
-                            semantic_approval_queue=self.queue)
             from .web_tune import start_package_job
-            return lambda target, job, mode, names: start_package_job(server, target, job, mode, names), sink
+            def invoke(target, job, mode, names):
+                current = configured_registry(env)
+                server = Server(None, operator.identity, registry=current, audit=sink,
+                                local_tools=frozenset(current),
+                                local_writes=frozenset(name for name, tool in current.items() if not tool.read_only),
+                                invocation_policy=self.bind(operator, env),
+                                semantic_approval_queue=self.queue)
+                return start_package_job(server, target, job, mode, names)
+            return invoke, sink
         except BaseException:
             sink.close()
             raise

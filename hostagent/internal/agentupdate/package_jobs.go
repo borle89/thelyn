@@ -81,7 +81,17 @@ func readPackageResult(dir *os.File, id string) (hostpackages.Result, error) {
 	if !hostpackages.ValidID(id) {
 		return result, errors.New("invalid package job")
 	}
-	err := readPackageJSON(dir, packageResultName(id), &result, 256*1024)
+	f, err := readAt(dir, packageResultName(id))
+	if err != nil {
+		return result, err
+	}
+	defer f.Close()
+	d := json.NewDecoder(f)
+	d.DisallowUnknownFields()
+	err = d.Decode(&result)
+	if err == nil && d.Decode(&struct{}{}) != io.EOF {
+		err = errors.New("invalid package state")
+	}
 	if err == nil && result.JobID != id {
 		return result, errors.New("invalid job identity")
 	}

@@ -131,6 +131,9 @@ class Compose:
         target = current_target("docker")
         path = target.get("compose_file") if target else os.environ.get("HOMELAB_COMMANDER_COMPOSE_FILE")
         endpoint = target.get("socket") if target else os.environ.get("HOMELAB_COMMANDER_DOCKER_SOCKET")
+        if target and "host" in target:
+            return ["docker", "--host", "unix://" + target["remote_socket"], "compose",
+                    "--project-name", self.project, "--file", target["compose_file"]]
         # Compose must act on the same local Engine as inventory/readback.
         if not path or not endpoint or not os.path.isabs(path) or not os.path.isabs(endpoint):
             raise DockerError("Configure a local Docker socket and an absolute Compose file path")
@@ -142,6 +145,22 @@ class Compose:
     @staticmethod
     def _run_compose(command, stages, *, capture=False):
         import subprocess
+        target = current_target("docker")
+        if target and "host" in target:
+            config_json = stages == ["config", "--format", "json"]
+            config_hash = (len(stages) == 3 and stages[:2] == ["config", "--hash"]
+                           and isinstance(stages[2], str) and SERVICE_NAME.fullmatch(stages[2]))
+            apply = (not capture and stages in (["up", "--detach", "--wait", "--wait-timeout", "35", "--no-build", "--pull", mode] for mode in ("always", "missing", "never")))
+            update = (not capture and len(stages) == 12
+                      and stages[:10] == ["up", "--detach", "--wait", "--wait-timeout", "35", "--no-deps", "--no-build", "--pull", "never", "--scale"]
+                      and isinstance(stages[11], str) and SERVICE_NAME.fullmatch(stages[11])
+                      and isinstance(stages[10], str)
+                      and re.fullmatch(re.escape(stages[11]) + r"=[1-9][0-9]*", stages[10]) is not None)
+            if not ((capture and (config_json or config_hash)) or apply or update or (not capture and stages == ["down"])):
+                raise DockerError("Remote Compose operation unavailable")
+            from .remote_compose import run
+            output = run(target, [*command, *stages])
+            return output.encode() if capture else None
         try:
             result = subprocess.run([*command, *stages], stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
@@ -189,6 +208,7 @@ class Compose:
         """Apply the operator's Compose project, restoring known running images on update failure."""
         from pathlib import Path
         import tempfile
+        from contextlib import nullcontext
 
         from .docker_images import reference_for
 
@@ -205,16 +225,22 @@ class Compose:
         before = self._running_images()
         if before and set(before) != services:
             raise DockerError("Compose service membership changed; image-only rollback cannot restore it")
-        with tempfile.TemporaryDirectory() as work:
+        target = current_target("docker")
+        with (nullcontext(None) if target and "host" in target else tempfile.TemporaryDirectory()) as work:
             def activate(name, overrides, args):
-                chosen = command
-                if overrides:
+                if not overrides:
+                    self._run_compose(command, args)
+                    return
+                override = {"services": {service: {"image": ref}
+                                          for service, ref in overrides.items()}}
+                if target and "host" in target:
+                    from .remote_compose import staged_override
+                    with staged_override(target, override) as path:
+                        self._run_compose([*command, "--file", path], args)
+                else:
                     path = Path(work) / (name + ".json")
-                    path.write_text(json.dumps({"services": {service: {"image": ref}
-                                                              for service, ref in overrides.items()}}),
-                                    encoding="utf-8")
-                    chosen = [*command, "--file", str(path)]
-                self._run_compose(chosen, args)
+                    path.write_text(json.dumps(override), encoding="utf-8")
+                    self._run_compose([*command, "--file", str(path)], args)
 
             start = ["up", "--detach", "--wait", "--wait-timeout", "35", "--no-build"]
             try:

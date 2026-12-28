@@ -65,7 +65,7 @@ class DockerTuneTests(unittest.TestCase):
 
         class FixtureDocker(Docker):
             def __init__(self):
-                pass
+                self._remote = None
 
             def connection(self, timeout=5):
                 return HTTPConnection("127.0.0.1", test.server.server_port, timeout=timeout)

@@ -276,6 +276,7 @@ class Server:
         ):  # argument-bearing tools must validate their complete typed input
             self._audit("tools/call", name, "invalid-arguments", {"error_code": error_catalog.INVALID_REQUEST})
             return error_catalog.tool_error("unexpected arguments", error_catalog.INVALID_REQUEST)
+        file_effect = None
         if self.invocation_policy is not None:
             from .policy_runtime import Outcome, PolicyStateError
 
@@ -283,6 +284,17 @@ class Server:
                 if binding is None or parameters is None:
                     raise PolicyStateError("canonical operation unavailable")
                 policy_request = self.invocation_policy.request(binding, parameters)
+                if binding.id == "host-agent.file_write":
+                    from dataclasses import replace
+                    from .host_client import discover_file_effect, HostClientError, _file_expected_target
+                    token = _file_expected_target.set(policy_request.target)
+                    try:
+                        file_effect = discover_file_effect(parameters["target"], parameters["path"])
+                    except HostClientError as exc:
+                        raise PolicyStateError(str(exc)) from exc
+                    finally:
+                        _file_expected_target.reset(token)
+                    policy_request = replace(policy_request, actions=("file." + file_effect,))
                 if (consumed_approval is not None
                         and not consumed_approval.covers(
                             policy_request, int(self.invocation_policy.adapter.store.clock()))):
@@ -364,7 +376,36 @@ class Server:
                 with authorized_probes(allowed_probe), actor_context(actor if actor == self.identity else None):
                     text = tool.handler(args)
             else:
-                text = tool.handler(args)
+                if file_effect is not None:
+                    from .host_client import _file_write_effect, _file_expected_target
+                    token = _file_write_effect.set(file_effect)
+                    target_token = _file_expected_target.set(policy_request.target)
+                    try:
+                        text = tool.handler(args)
+                    finally:
+                        _file_write_effect.reset(token)
+                        _file_expected_target.reset(target_token)
+                elif (self.invocation_policy is not None and binding is not None
+                      and binding.id in {"compose.compose_apply_stack", "compose.compose_update_service", "compose.compose_change_service_running", "compose.compose_restart_service", "compose.compose_remove_stack"}
+                      and policy_request.target and policy_request.target.startswith("remote-compose:")):
+                    from .policy_runtime import PolicyStateError
+                    from .host_client import _file_expected_target, _host_exec_pinned_agent
+                    current_request = self.invocation_policy.request(binding, parameters)
+                    if (current_request != policy_request
+                            or self.invocation_policy.adapter.decide(
+                                current_request, consumed_approval=consumed_approval,
+                                operator_deliberate=operator_deliberate) is not Outcome.ALLOW):
+                        raise PolicyStateError("Compose authorization changed")
+                    route = policy_request.target.split("|", 1)[0].removeprefix("remote-compose:")
+                    target_token = _file_expected_target.set(route)
+                    route_token = _host_exec_pinned_agent.set(route[6:] if route.startswith("agent:") else None)
+                    try:
+                        text = tool.handler(args)
+                    finally:
+                        _host_exec_pinned_agent.reset(route_token)
+                        _file_expected_target.reset(target_token)
+                else:
+                    text = tool.handler(args)
         except (ProxmoxAdminError, DockerError, GiteaError) as exc:
             # Only explicitly classified, fixed-message REST errors receive a
             # canonical code here; other provider error meanings need review.
@@ -543,15 +584,102 @@ def configured_registry(env, *, legacy=False):
         compose_targets = {k: v for k, v in docker_targets.items() if v.get("compose_project")}
         for tool in docker_tools(Tool, compose_enabled=bool(compose_targets)):
             targets = compose_targets if tool.name.startswith("compose_") else docker_targets
+            if tool.name.startswith("compose_"):
+                if tool.name not in {"compose_stack_status", "compose_list_services", "compose_service_detail", "compose_apply_stack", "compose_update_service", "compose_change_service_running", "compose_restart_service", "compose_remove_stack"}:
+                    targets = {name: cfg for name, cfg in targets.items() if "host" not in cfg}
+            else:
+                targets = {name: cfg for name, cfg in targets.items() if "host" not in cfg}
             if tool.name == "compose_update_service":
                 targets = {name: cfg for name, cfg in targets.items()
-                           if cfg.get("socket") and cfg.get("compose_file")}
+                           if (cfg.get("socket") or cfg.get("host")) and cfg.get("compose_file")}
             if targets:
-                registry[tool.name] = target_tool(tool, "docker", targets)
+                registered = target_tool(tool, "docker", targets)
+                if tool.name in {"compose_apply_stack", "compose_update_service", "compose_change_service_running", "compose_restart_service", "compose_remove_stack"}:
+                    import hashlib
+                    from dataclasses import replace
+                    schema = dict(registered.input_schema)
+                    props = dict(schema["properties"])
+                    selector = dict(props["target"])
+                    selector["x-compose-target-digests"] = {
+                        name: hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                        for name, cfg in targets.items() if "host" in cfg}
+                    props["target"] = selector
+                    schema["properties"] = props
+                    registered = replace(registered, input_schema=schema)
+                registry[tool.name] = registered
     elif not legacy and not named_docker and env.get("HOMELAB_COMMANDER_DOCKER_SOCKET"):
         registry.update({tool.name: tool for tool in docker_tools(
             Tool, compose_enabled=bool(env.get("HOMELAB_COMMANDER_COMPOSE_PROJECT"))
         ) if tool.name != "compose_update_service" or env.get("HOMELAB_COMMANDER_COMPOSE_FILE")})
+    if not legacy:
+        # Advertise only aliases in the existing managed-host catalog.
+        from .host_client import _outbound_catalog, _managed_profiles, HostClientError
+        from .structured_host import host_tool, proxmox_operation, docker_argv, docker_structured, linux_tools, routed_tool
+        # Do not attempt discovery against a socket that is not present at
+        # startup. Static aliases and managed profiles remain available.
+        from pathlib import Path
+        catalog_env = env
+        socket_path = env.get("HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET")
+        if socket_path and not Path(socket_path).exists():
+            catalog_env = dict(env)
+            catalog_env.pop("HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET", None)
+        try:
+            rows, _ = _outbound_catalog(catalog_env, tolerate_unavailable=True)
+        except HostClientError:
+            rows = {}
+        hosts = {name: row for name, row in rows.items()
+                 if row["transport"] in {"outbound-agent", "managed-ssh"}}
+        for alias in _managed_profiles(env):
+            if alias in hosts and hosts[alias]["transport"] == "outbound-agent":
+                hosts["ssh:" + alias] = {"target": alias, "transport": "managed-ssh"}
+        if hosts:
+            registry.update({tool.name: tool for tool in linux_tools(Tool, hosts)})
+            for name in ("proxmox_guest_power", "proxmox_guest_migrate", "proxmox_guest_delete",
+                         "proxmox_create_snapshot", "proxmox_rollback_snapshot", "proxmox_clone_guest",
+                         "proxmox_guest_backup", "proxmox_guest_restore", "proxmox_guest_resources",
+                         "proxmox_guest_rename", "proxmox_guest_startup", "proxmox_qemu_pause",
+                         "proxmox_verify_clone", "proxmox_restore_status", "proxmox_task_status",
+                         "proxmox_guest_config"):
+                tool = REGISTRY[name]
+                host = host_tool(tool, hosts, proxmox_operation(name), proxmox=True,
+                                 new_guest=name == "proxmox_guest_restore")
+                registry[name] = routed_tool(registry[name], host, hosts) if name in registry else host
+            for tool in docker_tools(Tool):
+                structured = docker_structured(tool.name)
+                if structured:
+                    if tool.name in {'docker_remove_network', 'docker_pull_image', 'docker_tag_image', 'docker_remove_image'}:
+                        from dataclasses import replace
+                        from .docker import FULL_ID
+                        from .docker_images import _ID, reference_for
+                        original = tool.validate_arguments
+                        def safe_image_args(args, original=original, name=tool.name):
+                            if not original(args):
+                                return False
+                            if 'network_id' in args and not FULL_ID.fullmatch(args['network_id']):
+                                return False
+                            if 'image_id' in args and not _ID.fullmatch(args['image_id']):
+                                return False
+                            if 'reference' in args:
+                                try:
+                                    _, digest = reference_for(args['reference'])
+                                    if name == 'docker_tag_image' and digest:
+                                        return False
+                                except Exception:
+                                    return False
+                            return True
+                        tool = replace(tool, validate_arguments=safe_image_args)
+                    if tool.name == 'docker_remove_volume':
+                        from dataclasses import replace
+                        from .docker import CONTAINER
+                        original = tool.validate_arguments
+                        tool = replace(tool, validate_arguments=lambda args, original=original: original(args)
+                                       and CONTAINER.fullmatch(args['name']) is not None)
+                    host = host_tool(tool, hosts, structured)
+                    registry[tool.name] = routed_tool(registry[tool.name], host, hosts) if tool.name in registry else host
+                for verb in ("start", "stop", "restart", "pause", "unpause"):
+                    if tool.name == f"docker_{verb}_container":
+                        host = host_tool(tool, hosts, docker_argv(verb))
+                        registry[tool.name] = routed_tool(registry[tool.name], host, hosts) if tool.name in registry else host
     if not legacy:
         has_proxmox = bool(proxmox_targets) if named_proxmox else legacy_proxmox_configured(env)
         has_docker = bool(docker_targets) if named_docker else bool(env.get("HOMELAB_COMMANDER_DOCKER_SOCKET"))

@@ -48,6 +48,48 @@ def configured_resolver(*, dynamic: Mapping[str, Callable] | None = None):
         properties = binding.parameters.get("properties", {})
         selector = properties.get("target", {})
         labels = selector.get("enum")
+        compose_digests = selector.get("x-compose-target-digests", {})
+        if binding.id in {"compose.compose_apply_stack", "compose.compose_update_service", "compose.compose_change_service_running", "compose.compose_restart_service", "compose.compose_remove_stack"} and compose_digests:
+            import hashlib
+            import json
+            import os
+            from .docker import DockerError, read_docker_targets
+            try:
+                selected = select_target({label: label for label in labels}, parameters)
+                if selected in compose_digests:
+                    config = read_docker_targets(os.environ)[selected]
+                    digest = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                    if digest != compose_digests[selected]:
+                        raise PolicyStateError("Compose target changed")
+                    kind, alias = config["host"].split(":", 1)
+                    route = structured_host_identity({}, "ssh:" + alias if kind == "ssh" else alias, os.environ)
+                    if (kind == "agent" and not route.startswith("agent:")) or (kind == "ssh" and not route.startswith("host:")):
+                        raise PolicyStateError("Compose route changed")
+                    return ResolvedOperation(scope, f"remote-compose:{route}|{digest}")
+            except (TargetConfigError, DockerError, KeyError, ValueError, OSError) as exc:
+                raise PolicyStateError("Compose target unavailable") from exc
+        routes = selector.get("x-structured-host-routes")
+        if routes is not None:
+            target = parameters.get("target")
+            if target in routes:
+                import os
+                return ResolvedOperation(scope, structured_host_identity(selector, routes[target], os.environ))
+            api_labels = selector.get("x-api-targets", [])
+            legacy_label = selector.get("x-legacy-api-target")
+            if legacy_label is not None and (target is None or target == legacy_label):
+                return ResolvedOperation(scope, f"{binding.module}:configured")
+            if not api_labels and target is None:
+                return ResolvedOperation(scope, f"{binding.module}:configured")
+            try:
+                selected = select_target({label: label for label in api_labels}, parameters)
+            except TargetConfigError as exc:
+                raise PolicyStateError("configured provider target unavailable") from exc
+            return ResolvedOperation(scope, f"{binding.module}:{selected}")
+        if selector.get("x-host-agent"):
+            if parameters.get("target") not in (labels or ()):
+                raise PolicyStateError("host target unresolved")
+            import os
+            return ResolvedOperation(scope, structured_host_identity(selector, parameters["target"], os.environ))
         if (binding.module in {"proxmox", "docker", "compose", "gitea", "fritz", "external-mcp", "rest", "diagnosis"}
                 and isinstance(labels, (tuple, list)) and labels
                 and all(isinstance(x, str) for x in labels)):
@@ -56,6 +98,9 @@ def configured_resolver(*, dynamic: Mapping[str, Callable] | None = None):
             except TargetConfigError as exc:
                 raise PolicyStateError("configured provider target unavailable") from exc
             return ResolvedOperation(scope, f"{binding.module}:{selected}")
+        if binding.id in {"host-agent.file_write", "host-agent.file_read"} and str(parameters.get("target", "")).startswith("ssh:"):
+            import os
+            return ResolvedOperation(scope, structured_host_identity({}, parameters["target"], os.environ))
         if binding.id in dynamic:
             target = dynamic[binding.id](parameters)
             if not isinstance(target, str) or not target:
@@ -69,6 +114,19 @@ def configured_resolver(*, dynamic: Mapping[str, Callable] | None = None):
         return ResolvedOperation(scope, f"{binding.module}:configured")
     return resolve
 
+
+def structured_host_identity(selector, target, environ):
+    """Resolve the same explicit managed route used by structured execution."""
+    if target.startswith("ssh:"):
+        from .host_client import _managed_profiles, HostClientError
+        alias = target[4:]
+        try:
+            if alias in _managed_profiles(environ):
+                return f"host:{alias}"
+        except HostClientError as exc:
+            raise PolicyStateError("host target unavailable") from exc
+        raise PolicyStateError("host target unresolved")
+    return host_alias_resolver(environ)({"target": target})
 
 def host_alias_resolver(environ):
     """Reuse current Host Agent route precedence without contacting a host.
@@ -84,6 +142,8 @@ def host_alias_resolver(environ):
         target = parameters.get("target")
         if not isinstance(target, str):
             raise PolicyStateError("host target unresolved")
+        if target.startswith("ssh:"):
+            return structured_host_identity({}, target, environ)
         try:
             rows, _ = _outbound_catalog(environ, tolerate_unavailable=True)
         except HostClientError as exc:

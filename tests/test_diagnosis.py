@@ -190,7 +190,7 @@ class JournalDiagnosticsTests(unittest.TestCase):
              patch.object(client, "_exchange", side_effect=[raw_lxc, raw_qga]) as ssh:
             resources = client.host_agent_api_operations()
             self.assertEqual(set(resources), {"read", "write"})
-            self.assertEqual({op[0] for op in resources["write"]}, {"guest_exec", "host_exec"})
+            self.assertEqual({op[0] for op in resources["write"]}, {"guest_exec", "host_exec", "file_write", "package_job"})
             catalog = {op[0]: op for op in resources["read"]}
             self.assertIn("host_logs", catalog)
             _, _, handler, required, optional, validate = catalog["guest_logs"]

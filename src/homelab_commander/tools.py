@@ -106,6 +106,20 @@ REGISTRY: dict[str, Tool] = {
             validate_arguments=lambda args: proxmox_admin.guest_arguments(args, change=True),
         ),
         Tool(
+            name="proxmox_guest_migrate",
+            description="Submit a guest migration to another Proxmox node; check the returned task.",
+            input_schema=_schema({**_GUEST_FIELDS, "destination_node": {"type": "string"}}),
+            handler=proxmox_admin.guest_migrate, read_only=False,
+            validate_arguments=proxmox_admin.migration_arguments,
+        ),
+        Tool(
+            name="proxmox_guest_delete",
+            description="Submit deletion of a Proxmox guest; check the returned task.",
+            input_schema=_schema(_GUEST_FIELDS),
+            handler=proxmox_admin.guest_delete, read_only=False,
+            validate_arguments=proxmox_admin.guest_arguments,
+        ),
+        Tool(
             name="proxmox_list_snapshots",
             description="List snapshots of one Proxmox VM or container.",
             input_schema=_schema(_GUEST_FIELDS),

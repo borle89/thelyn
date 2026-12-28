@@ -2166,7 +2166,11 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                     }.get(item["connection"], _t("No health response", "Keine Statusantwort"))
                     installed = escape(item["installed"] or _t("Unknown", "Unbekannt"))
                     available = escape(item["available"] or _t("Unknown", "Unbekannt"))
-                    if item["newer"] is True:
+                    if item.get("installation") == "incomplete":
+                        state = _t("Installation incomplete: native package worker unavailable", "Installation unvollständig: Paketdienst nicht verfügbar")
+                    elif item.get("installation") != "complete" and item["newer"] is False:
+                        state = _t("Installation status unconfirmed", "Installationsstatus nicht bestätigt")
+                    elif item["newer"] is True:
                         state = _t("Update available", "Update verfügbar")
                     elif item["newer"] is False:
                         state = _t("Up to date", "Aktuell")
@@ -2528,11 +2532,17 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
         def _tune_page(self, query):
             from .host_client import HostClientError
             try:
-                fields = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=2)
-                if set(fields) - {"target", "job"} or any(len(values) != 1 for values in fields.values()):
+                fields = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=4)
+                if set(fields) - {"target", "job", "offset", "candidate_offset"} or any(len(values) != 1 for values in fields.values()):
                     raise ValueError
                 selected = fields.get("target", [None])[0]
                 job = fields.get("job", [None])[0]
+                offset = int(fields.get("offset", ["0"])[0])
+                candidate_offset = int(fields.get("candidate_offset", ["0"])[0])
+                if candidate_offset < 0 or (candidate_offset and not selected):
+                    raise ValueError
+                if offset < 0 or (offset and (job is None or not selected)):
+                    raise ValueError
                 if job is not None and (selected is None or not re.fullmatch(r"[a-f0-9]{32}", job)):
                     raise ValueError
             except ValueError:
@@ -2549,13 +2559,13 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                     if selected not in targets:
                         self.send_error(400)
                         return
-                    report = tune_actions[1](selected)
+                    report = tune_actions[1](selected, candidate_offset) if candidate_offset else tune_actions[1](selected)
             except (HostClientError, OSError, ValueError):
                 error = True
             job_result = None
             if job is not None and selected in targets:
                 try:
-                    job_result = web_tune.job_status(selected, job)
+                    job_result = web_tune.job_status(selected, job, offset)
                 except (HostClientError, OSError, ValueError):
                     pass
             worker_ready = tune_package_worker is None
@@ -2618,7 +2628,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 raw = self.rfile.read(count)
                 if len(raw) != count:
                     raise ValueError
-                fields = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=104)
+                fields = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=65536)
                 required = {"csrf", "target", "job", "mode"}
                 if not required <= set(fields) or set(fields) - required - {"package"} or any(len(fields[k]) != 1 for k in required):
                     raise ValueError

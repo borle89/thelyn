@@ -30,6 +30,22 @@ class HostPackageJobsTests(unittest.TestCase):
         self.assertEqual(binding_category("host-agent","package_job",read_only=False),"operation_job")
         self.assertEqual(binding_category("host-agent","package_job_status",read_only=True),"operation_job")
 
+    def test_native_paging_and_large_selected(self):
+        names = [f"pkg{i:03}" for i in range(125)]
+        params = {"target": "agent.host", "job_id": JOB, "action": "apply", "all": False, "packages": names}
+        self.assertTrue(host_client._package_job_args(params))
+        with patch.object(host_client, "_resolve_outbound", return_value="host"), \
+             patch.object(host_client, "_gateway_call", return_value={"job_id": JOB, "status": "applied", "changes": [], "next_offset": None}) as gateway:
+            host_client.package_job_status("agent.host", JOB)
+            self.assertEqual(gateway.call_args.args[1], {"operation": "package_job_status", "job_id": JOB})
+            host_client.package_job_status("agent.host", JOB, 100)
+            self.assertEqual(gateway.call_args.args[1]["offset"], 100)
+            web_tune.job_status("host", JOB, 100)
+            self.assertEqual(gateway.call_args.args[1]["offset"], 100)
+            for invalid in (-1, True, 1.5):
+                with self.assertRaises(ValueError):
+                    host_client.package_job_status("agent.host", JOB, invalid)
+
     def test_web_dispatch_never_direct_privilege(self):
         server=Mock()
         server.invoke_operator.return_value={"isError":False,"content":[{"type":"text","text":json.dumps({"status":"accepted","job_id":JOB})}]}
@@ -49,7 +65,7 @@ class HostPackageJobsTests(unittest.TestCase):
             with self.assertRaises(host_client.HostClientError):
                 web_tune.start_package_job(server,"missing",JOB,"all",[])
 
-    def test_native_package_discovery_never_offers_ssh_only_targets(self):
+    def test_package_discovery_offers_managed_ssh_and_native_targets(self):
         rows={"native":{"target":"native","transport":"outbound-agent","agent_id":"host","connection":"connected"},
               "ssh":{"target":"ssh","transport":"ssh"},
               "managed":{"target":"managed","transport":"managed-ssh"}}
@@ -58,8 +74,8 @@ class HostPackageJobsTests(unittest.TestCase):
             with patch.object(host_client,"_outbound_catalog",return_value=(rows,"available")):
                 for resource in ("package_check","package_candidates","package_job","package_job_status"):
                     result=discover(catalog,{"operation":"host-agent."+resource},lambda _:True)["operations"][0]
-                    self.assertEqual(result["targets"],["native"])
-                    self.assertEqual(result["target_details"],[rows["native"]])
+                    self.assertEqual(result["targets"],["managed", "native"])
+                    self.assertEqual(result["target_details"],[rows["managed"], rows["native"]])
 
     def test_http_operator_and_exact_job(self):
         with TemporaryDirectory() as work:

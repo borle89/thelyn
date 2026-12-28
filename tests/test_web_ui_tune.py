@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import unittest
+import json
+import os
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -12,6 +14,96 @@ from homelab_commander.web_ui import OperatorAuth, make_server
 
 
 class TuneWebTests(unittest.TestCase):
+    def test_first_ssh_profile_appears_and_dispatches_without_restart(self):
+        from homelab_commander import ssh_package_jobs
+        from homelab_commander.policy_startup import CE_OPERATOR, PolicyRuntime
+
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            state = root / 'ssh'
+            state.mkdir(mode=0o700)
+            token = root / 'credential'
+            token.write_text('test-operator-key')
+            operator = OperatorAuth(token)
+            env = {'HOMELAB_COMMANDER_SSH_STATE': str(state)}
+            report = {'status': 'checked_cached', 'connection': 'connected', 'evidence_state': 'fresh',
+                      'report': {'manager': 'apt', 'packages': [{'name': 'demo', 'installed_version': '1', 'available_version': '2'}]}}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(host_client, 'package_candidates', return_value=report), \
+                 patch.object(host_client, 'package_check', return_value=report) as check, \
+                 patch.object(ssh_package_jobs, 'start', side_effect=lambda alias, profile, request: {'status': 'accepted', 'job_id': request['job_id']}) as start:
+                runtime = PolicyRuntime(root / 'policy')
+                apply, sink = runtime.tune_package_operator(CE_OPERATOR, env)
+                self.addCleanup(sink.close)
+                with make_server('127.0.0.1', 0, {'operations': []}, operator=operator,
+                                 tune_actions=web_tune.actions(env), tune_package_apply=apply,
+                                 tune_package_worker=web_tune.worker_available) as server:
+                    thread = threading.Thread(target=server.serve_forever)
+                    thread.start()
+                    try:
+                        def call(method, path, fields=None):
+                            headers = {'Authorization': 'Bearer test-operator-key'}
+                            if fields is not None:
+                                headers['Content-Type'] = 'application/x-www-form-urlencoded'
+                            conn = HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+                            try:
+                                conn.request(method, path, body=urlencode(fields, doseq=True) if fields is not None else None, headers=headers)
+                                response = conn.getresponse()
+                                return response.status, response.read().decode()
+                            finally:
+                                conn.close()
+                        status, html = call('GET', '/operator/tune')
+                        self.assertEqual(status, 200)
+                        self.assertIn('No hosts available', html)
+                        self.assertNotIn('<select name="target">', html)
+                        profile = state / 'box'
+                        profile.mkdir(mode=0o700)
+                        for name, value in {'target.json': json.dumps({'host': 'example.test', 'user': 'operator', 'port': 22}),
+                                            'identity': 'fixture', 'known_hosts': 'fixture'}.items():
+                            path = profile / name
+                            path.write_text(value)
+                            os.chmod(path, 0o600)
+                        status, html = call('GET', '/operator/tune')
+                        self.assertEqual(status, 200)
+                        for expected in ('ssh:box', 'value="refresh"', 'value="selected"', 'value="all"'):
+                            self.assertIn(expected, html)
+                        self.assertEqual(call('POST', '/operator/tune/check', {'csrf': operator.csrf, 'target': 'ssh:box'})[0], 303)
+                        check.assert_called_once_with('ssh:box')
+                        for index, mode in enumerate(('refresh', 'selected', 'all')):
+                            fields = {'csrf': operator.csrf, 'target': 'ssh:box', 'job': str(index) * 32, 'mode': mode}
+                            if mode == 'selected':
+                                fields['package'] = ['demo']
+                            self.assertEqual(call('POST', '/operator/tune/job', fields)[0], 303)
+                        self.assertEqual(start.call_count, 3)
+                        self.assertEqual([c.args[2]['action'] for c in start.call_args_list], ['refresh', 'apply', 'apply'])
+                        runtime.store.set_action(CE_OPERATOR, 0, 'package.update', forbidden=True)
+                        call('POST', '/operator/tune/job', {'csrf': operator.csrf, 'target': 'ssh:box', 'job': 'f' * 32, 'mode': 'all'})
+                        self.assertEqual(start.call_count, 3)
+                    finally:
+                        server.shutdown()
+                        thread.join(3)
+
+    def test_ssh_only_entry_and_policy_dispatch(self):
+        from unittest.mock import Mock
+        profile = {'box': {}}
+        report = {'status': 'checked_cached', 'connection': 'connected', 'evidence_state': 'fresh',
+                  'report': {'manager': 'apt', 'packages': [{'name': 'demo', 'installed_version': '1', 'available_version': '2'}]}}
+        with patch.object(host_client, '_managed_profiles', return_value=profile), \
+             patch.object(host_client, 'package_candidates', return_value=report), \
+             patch.object(host_client, 'package_check', return_value={'status': 'checked_cached'}) as check:
+            actions = web_tune.actions({'HOMELAB_COMMANDER_SSH_STATE': '/fixture'})
+            self.assertEqual(actions[0](), ['ssh:box'])
+            html = web_tune.render(actions[0](), 'ssh:box', actions[1]('ssh:box'), 'csrf', lambda en, de: en,
+                                   package_apply=True, worker_available=web_tune.worker_available('ssh:box'))
+            for expected in ('local cache only', 'value="refresh"', 'value="selected"', 'value="all"'):
+                self.assertIn(expected, html)
+            actions[2]('ssh:box')
+            check.assert_called_once_with('ssh:box')
+        server = Mock()
+        server.invoke_operator.return_value = {'isError': False, 'content': [{'text': '{"status":"accepted","job_id":"' + 'a' * 32 + '"}'}]}
+        web_tune.start_package_job(server, 'ssh:box', 'a' * 32, 'all', [])
+        self.assertEqual(server.invoke_operator.call_args.args[1]['target'], 'ssh:box')
+
     def test_package_ui_distinguishes_check_install_and_cached_evidence(self):
         report = {"status": "checked_cached", "connection": "connected",
                   "evidence_state": "fresh", "last_success": 1766476800,

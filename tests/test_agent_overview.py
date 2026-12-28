@@ -37,6 +37,8 @@ class OverviewTests(unittest.IsolatedAsyncioTestCase):
 
             async def request(self, agent_id, request, *, expected):
                 assert self.sessions[agent_id] is expected
+                if request == {"operation": "package_worker"}:
+                    return {"available": False}
                 assert request == {"operation": "health"}
                 return {"status": "ok", "protocol": 1, "version": "v0.1.0",
                         "platform": "linux/arm64" if agent_id == "agent-pi" else "linux/amd64"}
@@ -56,6 +58,7 @@ class OverviewTests(unittest.IsolatedAsyncioTestCase):
         view = AgentOverview(g, fetch, preview=False, clock=lambda: clock[0])
         await view.refresh()
         s = await view.snapshot()
+        self.assertEqual(s["items"][0]["installation"], "incomplete")
         self.assertEqual(len(calls), 1)
         self.assertEqual([(i["agent_id"], i["connection"], i["installed"], i["available"], i["newer"])
                           for i in s["items"]], [
@@ -208,9 +211,9 @@ class WebOverviewTests(unittest.TestCase):
         self.updates_configured = True
         self.rows = [
             {"agent_id": "agent-fixture-a", "connection": "connected", "installed": "v0.1.0",
-             "available": "v0.1.1", "newer": True, "update": None},
+             "available": "v0.1.1", "newer": True, "update": None, "installation": "complete"},
             {"agent_id": "agent-pi", "connection": "connected", "installed": "v0.1.1",
-             "available": "v0.1.1", "newer": False, "update": None},
+             "available": "v0.1.1", "newer": False, "update": None, "installation": "complete"},
             {"agent_id": "offline", "connection": "offline", "installed": None,
              "available": None, "newer": None, "update": None},
         ]
@@ -272,6 +275,15 @@ class WebOverviewTests(unittest.TestCase):
         self.assertEqual(page.count('name="version"'), 1)
         self.assertIn('type="hidden" name="version" value="v0.1.1"', page)
         self.assertFalse(self.started)
+
+    def test_equal_version_with_missing_worker_is_incomplete(self):
+        self.rows[1]["installation"] = "incomplete"
+        page = self.request()[1]
+        self.assertIn("Installation incomplete: native package worker unavailable", page)
+        self.assertNotIn("Up to date", page)
+        self.rows[0]["newer"] = False
+        self.rows.pop()
+        self.assertNotIn("All up to date", self.request(path="/")[1])
 
     def test_unconfigured_release_source_does_not_claim_up_to_date(self):
         self.release_configured = False

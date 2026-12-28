@@ -166,11 +166,21 @@ class AiClients:
     def identity_metadata(self, operator: Actor, identity: str):
         """Current registered name and active state, without authentication data."""
         self._operator(operator)
-        if not isinstance(identity, str) or not identity.startswith("ai:") or not _ID.fullmatch(identity[3:]):
+        if not isinstance(identity, str):
             return None
         with self._connect() as db:
-            row = db.execute("SELECT label,active FROM ai_clients WHERE id=?", (identity[3:],)).fetchone()
-        return (row[0], bool(row[1])) if row else None
+            if identity.startswith("ai:") and _ID.fullmatch(identity[3:]):
+                row = db.execute("SELECT label,active FROM ai_clients WHERE id=?", (identity[3:],)).fetchone()
+                return (row[0], bool(row[1])) if row else None
+            if identity.startswith("oidc:"):
+                from types import SimpleNamespace
+                from .http_mcp_identity import external_actor
+                rows = db.execute("SELECT label,active,issuer,oauth_client,subject FROM ai_clients WHERE kind='oidc'").fetchall()
+                matches = [(label, bool(active)) for label, active, issuer, client, subject in rows
+                           if external_actor(SimpleNamespace(claims={"iss": issuer}, client_id=client,
+                                                             subject=subject)).identity == identity]
+                return matches[0] if len(matches) == 1 else None
+        return None
 
     def authenticate_token(self,value: str) -> Actor | None:
         match=_TOKEN.fullmatch(value) if isinstance(value,str) else None

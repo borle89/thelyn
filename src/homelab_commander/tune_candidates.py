@@ -28,7 +28,7 @@ def valid_report(report):
             and report["status"] in ("checked_cached", "unavailable", "unsupported")
             and report["manager"] in ("", "apt", "dnf", "apk")
             and report["metadata"] == "local_cache" and type(report["truncated"]) is bool
-            and isinstance(report["packages"], list) and len(report["packages"]) <= 100
+            and isinstance(report["packages"], list)
             and all(isinstance(row, dict) and set(row) == {"name", "installed_version", "available_version"}
                     and all(isinstance(value, str) for value in row.values()) for row in report["packages"]))
 
@@ -82,6 +82,39 @@ class TuneCandidates:
                 successful_report=COALESCE(excluded.successful_report,tune_package_candidates.successful_report)""",
                 (identity, attempted, report["status"], raw, successful, raw if successful is not None else None))
 
+    async def _pages(self, identity, session, legacy):
+        from .host_client import HostClientError
+        try:
+            first = await self.gateway.request(identity, {"operation": "package_check", "offset": 0}, expected=session)
+        except (HostClientError, TimeoutError):
+            return legacy
+        if not isinstance(first, dict) or first.get("status") != "checked_cached" or "revision" not in first:
+            return legacy
+        rows = []
+        page = first
+        total, revision = first.get("total"), first.get("revision")
+        if type(total) is not int or total < 0 or not isinstance(revision, str):
+            return empty_report("unavailable")
+        while True:
+            if not isinstance(page, dict):
+                return empty_report("unavailable")
+            base = {k: page.get(k) for k in ("status", "manager", "metadata", "packages", "truncated")}
+            if (not valid_report(base) or page.get("offset") != len(rows) or page.get("total") != total
+                    or page.get("revision") != revision or page.get("manager") != first.get("manager")
+                    or len(page["packages"]) > 100):
+                return empty_report("unavailable")
+            rows.extend(page["packages"])
+            if len(rows) > total or page["truncated"] != (len(rows) < total):
+                return empty_report("unavailable")
+            if len(rows) == total:
+                return {**base, "packages": rows, "truncated": False}
+            if not page["packages"]:
+                return empty_report("unavailable")
+            try:
+                page = await self.gateway.request(identity, {"operation": "package_check", "offset": len(rows), "revision": revision}, expected=session)
+            except (HostClientError, TimeoutError):
+                return empty_report("unavailable")
+
     async def refresh(self, identity, *, force=False):
         from .host_client import HostClientError
         async with self.locks.setdefault(identity, asyncio.Lock()):
@@ -107,6 +140,8 @@ class TuneCandidates:
                 report = empty_report("unavailable")
             if not valid_report(report):
                 report = empty_report("unavailable")
+            if report["status"] == "checked_cached" and report["truncated"]:
+                report = await self._pages(identity, session, report)
             self._record(identity, report, now)
             return report
 

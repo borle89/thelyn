@@ -222,7 +222,7 @@ def docker_tools(tool_type, *, compose_enabled=False):
                       and _valid({"service": args["service"]}, "service", SERVICE_NAME)
                       and args["action"] in ("start", "stop")),
             tool_type(name="compose_update_service",
-                      description="Manually update one selected local Compose service to an immutable digest; verify replica identities, mounted data and unrelated services.",
+                      description="Manually update one selected Compose service to an immutable digest; verify replica identities, mounted data and unrelated services.",
                       input_schema={"type": "object", "properties": {
                           "project": {"type": "string"}, "service": {"type": "string"},
                           "expected_containers": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string"}},

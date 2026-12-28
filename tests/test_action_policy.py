@@ -20,6 +20,8 @@ class ActionPolicyTest(unittest.TestCase):
         policy = ActionPolicy()
         for action in ACTIONS:
             self.assertEqual(policy.decide((action,)), Decision.ASK_FIRST)
+            self.assertEqual(policy.with_action(action, ask=False).decide((action,)), Decision.WITHOUT_ASKING)
+            self.assertEqual(policy.with_action(action, forbidden=True).decide((action,), operator_confirmed=True), Decision.FORBIDDEN)
         self.assertEqual(policy.decide(()), Decision.WITHOUT_ASKING)
 
     def test_bulk_individual_and_forbidden(self):

@@ -81,3 +81,25 @@ class PackageOutcomeTests(unittest.IsolatedAsyncioTestCase):
                 gateway.registry.db.close()
                 srv.shutdown()
                 thread.join(timeout=3)
+
+class PackagePagedOutcomeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pages_are_collected_before_completion(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as work:
+            job = "a" * 32
+            class PagedGateway(Gateway):
+                async def request(self, agent, request, *, expected):
+                    self.calls.append(request)
+                    offset = request.get("offset", 0)
+                    changes = [{"name": f"pkg{i}", "before": "1", "candidate": "2", "after": "2", "status": "applied"} for i in range(offset, min(offset + 50, 125))]
+                    return {"job_id": job, "action": "apply", "manager": "apt", "status": "applied", "changes": changes,
+                            "truncated": offset < 100, "next_offset": offset + 50 if offset < 100 else None}
+            gateway = PagedGateway(Path(work) / "paged")
+            outbox = Mock()
+            jobs = PackageWebhookJobs(gateway, outbox)
+            jobs.accepted("lab", {"operation": "package_job", "action": "apply", "job_id": job}, {"status": "accepted", "job_id": job})
+            await jobs.tick()
+            self.assertEqual(outbox.publish.call_count, 125)
+            self.assertEqual([x.get("offset", 0) for x in gateway.calls], [0, 50, 100])
+            self.assertEqual(gateway.registry.db.execute("SELECT completed FROM outgoing_tune_package_job").fetchone()[0], 1)
+            gateway.registry.db.close()

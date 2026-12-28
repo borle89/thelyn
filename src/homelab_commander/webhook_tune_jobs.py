@@ -28,6 +28,8 @@ class PackageWebhookJobs:
             self.db.execute("INSERT OR IGNORE INTO outgoing_tune_package_job(agent,job) VALUES (?,?)", (agent,job))
 
     def observe(self, agent, result):
+        if result.get("truncated") or result.get("next_offset") is not None:
+            return
         job = result.get("job_id")
         if not isinstance(job,str) or not _JOB.fullmatch(job):
             return
@@ -82,8 +84,34 @@ class PackageWebhookJobs:
                         agent,{"operation":"package_job_status","job_id":job},expected=session),timeout=10)
                 except (HostClientError,TimeoutError):
                     return
-                if isinstance(result,dict) and result.get("job_id") == job:
-                    self.observe(agent,result)
+                if not isinstance(result, dict) or result.get("job_id") != job:
+                    return
+                if result.get("status") not in _TERMINAL:
+                    return
+                changes = result.get("changes")
+                if not isinstance(changes, list):
+                    return
+                changes = list(changes)
+                first = result
+                offset = 0
+                while result.get("next_offset") is not None:
+                    next_offset = result["next_offset"]
+                    if type(next_offset) is not int or next_offset != offset + len(result["changes"]) or next_offset <= offset:
+                        return
+                    offset = next_offset
+                    try:
+                        result = await asyncio.wait_for(self.gateway.request(
+                            agent, {"operation": "package_job_status", "job_id": job, "offset": offset}, expected=session), timeout=10)
+                    except (HostClientError, TimeoutError):
+                        return
+                    if (not isinstance(result, dict) or result.get("job_id") != job
+                            or result.get("status") != first.get("status") or result.get("action") != first.get("action")
+                            or not isinstance(result.get("changes"), list)):
+                        return
+                    changes.extend(result["changes"])
+                if result.get("truncated"):
+                    return
+                self.observe(agent, {**first, "changes": changes, "truncated": False, "next_offset": None})
         await asyncio.gather(*(check(agent,job) for agent,job in pending))
 
     async def run(self):

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -68,5 +69,31 @@ func TestPackageCheckFailures(t *testing.T) {
 	got := packageCheck(context.Background(), map[string]json.RawMessage{"command": json.RawMessage("\"upgrade\"")})
 	if got["status"] != "invalid_arguments" {
 		t.Fatal(got)
+	}
+}
+
+func TestPackageCheckPages(t *testing.T) {
+	old := checkAllPackages
+	defer func() { checkAllPackages = old }()
+	rows := make([]packageCandidate, 120)
+	for i := range rows {
+		rows[i] = packageCandidate{fmt.Sprintf("pkg%03d", i), "1", "2"}
+	}
+	checkAllPackages = func(context.Context, string, packageCommand, int) map[string]any {
+		return map[string]any{"status": "checked_cached", "manager": "apt", "metadata": "local_cache", "packages": rows, "truncated": false}
+	}
+	first := packageCheck(context.Background(), map[string]json.RawMessage{"offset": json.RawMessage("0")})
+	if first["total"] != 120 || len(first["packages"].([]packageCandidate)) != 100 || first["truncated"] != true {
+		t.Fatal(first)
+	}
+	revision, _ := json.Marshal(first["revision"])
+	second := packageCheck(context.Background(), map[string]json.RawMessage{"offset": json.RawMessage("100"), "revision": revision})
+	page := second["packages"].([]packageCandidate)
+	if len(page) != 20 || page[19].Name != "pkg119" || second["truncated"] != false {
+		t.Fatal(second)
+	}
+	rows[0].Available = "changed"
+	if packageCheck(context.Background(), map[string]json.RawMessage{"offset": json.RawMessage("100"), "revision": revision})["status"] != "invalid_arguments" {
+		t.Fatal("changed revision accepted")
 	}
 }

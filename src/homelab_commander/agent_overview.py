@@ -191,6 +191,7 @@ class AgentOverview:
             session = self.gateway.sessions.get(agent_id)
             connection = "offline" if session is None else "unknown"
             report = None
+            installation = "unknown"
             if session is not None:
                 async with parallel:
                     try:
@@ -204,6 +205,17 @@ class AgentOverview:
                             if version_health(observed):
                                 report = observed
                                 self.last_health[agent_id] = observed
+                    if report is not None:
+                        try:
+                            worker = await asyncio.wait_for(self.gateway.request(
+                                agent_id, {"operation": "package_worker"}, expected=session), timeout=2)
+                        except (HostClientError, TimeoutError):
+                            pass
+                        else:
+                            if worker == {"available": True}:
+                                installation = "complete"
+                            elif worker == {"available": False}:
+                                installation = "incomplete"
             seen = report or self.last_health.get(agent_id)
             installed = seen["version"] if seen is not None else None
             platform = seen["platform"].replace("/", "-", 1) if seen is not None else None
@@ -229,6 +241,7 @@ class AgentOverview:
                        {"profile": None, "profile_observed_at": None, "profile_status": "unknown"})
             uninstalls = getattr(self.gateway.registry, "uninstalls", None)
             return {"agent_id": agent_id, "connection": connection, "installed": installed,
+                    "installation": installation,
                     **({"uninstall": uninstalls.last(agent_id)} if uninstalls is not None else {}),
                     "available": latest, "newer": newer, "update": job,
                     "platform": platform, "protocol": seen["protocol"] if seen is not None else None,

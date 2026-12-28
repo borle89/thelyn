@@ -261,6 +261,21 @@ func nativeFile(op string, args map[string]json.RawMessage) map[string]any {
 	const maxBytes = (maxMessage - 256) / 4 * 3
 	var data []byte
 	switch op {
+	case "file_effect":
+		if len(args) != 1 {
+			return fail("invalid_arguments")
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]any{"status": "ok", "effect": "create"}
+		}
+		if err != nil {
+			return osError(err)
+		}
+		if !info.Mode().IsRegular() {
+			return fail("not_regular")
+		}
+		return map[string]any{"status": "ok", "effect": "change"}
 	case "file_read":
 		if len(args) != 1 {
 			return fail("invalid_arguments")
@@ -285,7 +300,7 @@ func nativeFile(op string, args map[string]json.RawMessage) map[string]any {
 			return fail("frame_too_large")
 		}
 		return map[string]any{"status": "ok", "content_base64": base64.StdEncoding.EncodeToString(data), "bytes": len(data)}
-	case "file_write":
+	case "file_write", "file_create_guarded", "file_change_guarded":
 		var encoded string
 		if len(args) != 2 || json.Unmarshal(args["content_base64"], &encoded) != nil || bytes.Equal(args["content_base64"], []byte("null")) {
 			return fail("invalid_arguments")
@@ -303,6 +318,9 @@ func nativeFile(op string, args map[string]json.RawMessage) map[string]any {
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return osError(err)
+		}
+		if op == "file_change_guarded" {
+			return fail("target_changed")
 		}
 		// Exclusive create respects the process umask and never replaces
 		// a file created concurrently, or the name of a dangling link.
@@ -322,6 +340,9 @@ func nativeFile(op string, args map[string]json.RawMessage) map[string]any {
 			return osError(err)
 		}
 		return map[string]any{"status": "ok", "bytes": len(data)}
+	}
+	if op == "file_create_guarded" {
+		return fail("target_changed")
 	}
 	if !info.Mode().IsRegular() {
 		return fail("not_regular")
@@ -371,6 +392,14 @@ func handleWithUpdates(ctx context.Context, raw []byte, hooks agentUpdateHooks) 
 	reply := map[string]any{"type": "result", "id": msg.ID}
 	if msg.Operation == "health" && len(msg.Arguments) == 0 {
 		reply["result"] = map[string]any{"status": "ok", "protocol": 1, "version": agentVersion, "platform": runtime.GOOS + "/" + runtime.GOARCH}
+	} else if msg.Operation == "docker_local" {
+		var args map[string]any
+		raw, _ := json.Marshal(msg.Arguments)
+		if json.Unmarshal(raw, &args) != nil {
+			reply["error"] = "invalid local Docker request"
+		} else {
+			reply["result"] = dockerLocal(ctx, args)
+		}
 	} else if msg.Operation == "host_exec" {
 		if args, valid := parseNativeExec(msg.Arguments); valid {
 			reply["result"] = runNativeExec(ctx, args)
@@ -385,7 +414,7 @@ func handleWithUpdates(ctx context.Context, raw []byte, hooks agentUpdateHooks) 
 		} else {
 			reply["error"] = err.Error()
 		}
-	} else if msg.Operation == "file_read" || msg.Operation == "file_write" {
+	} else if msg.Operation == "file_effect" || msg.Operation == "file_read" || msg.Operation == "file_write" || msg.Operation == "file_create_guarded" || msg.Operation == "file_change_guarded" {
 		reply["result"] = nativeFile(msg.Operation, msg.Arguments)
 	} else if msg.Operation == "package_worker" {
 		if len(msg.Arguments) != 0 {
@@ -410,14 +439,47 @@ func handleWithUpdates(ctx context.Context, raw []byte, hooks agentUpdateHooks) 
 		}
 	} else if msg.Operation == "package_job_status" {
 		var id string
-		if len(msg.Arguments) != 1 || json.Unmarshal(msg.Arguments["job_id"], &id) != nil || !hostpackages.ValidID(id) {
+		offset := 0
+		_, hasOffset := msg.Arguments["offset"]
+		if (len(msg.Arguments) != 1 && !(len(msg.Arguments) == 2 && hasOffset)) || json.Unmarshal(msg.Arguments["job_id"], &id) != nil || !hostpackages.ValidID(id) || (hasOffset && (string(msg.Arguments["offset"]) == "null" || json.Unmarshal(msg.Arguments["offset"], &offset) != nil || offset < 0)) {
 			reply["error"] = "invalid package job id"
 		} else if hooks.PackageStatus == nil {
 			reply["error"] = "local package worker unavailable"
 		} else if result, err := hooks.PackageStatus(id); err != nil {
 			reply["error"] = "package job status unavailable"
 		} else {
-			reply["result"] = result
+			// Limit the wire response while retaining the complete durable receipt.
+			end := len(result.Changes)
+			if offset > end {
+				offset = end
+			}
+			if end-offset > 50 {
+				end = offset + 50
+				next := end
+				result.NextOffset = &next
+				result.Truncated = true
+			}
+			rows := result.Changes
+			for {
+				result.Changes = rows[offset:end]
+				encoded, err := json.Marshal(result)
+				if err != nil {
+					reply["error"] = "package job status unavailable"
+					break
+				}
+				if len(encoded) <= 48*1024 {
+					reply["result"] = result
+					break
+				}
+				if end-offset <= 1 {
+					reply["error"] = "package job status unavailable"
+					break
+				}
+				end--
+				next := end
+				result.NextOffset = &next
+				result.Truncated = true
+			}
 		}
 	} else if msg.Operation == "package_check" {
 		reply["result"] = packageCheck(ctx, msg.Arguments)

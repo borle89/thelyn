@@ -46,3 +46,14 @@ Use `target` on a Docker or Proxmox tool and in `parameters` for a Gitea
 `api_read` or `api_write` resource. The catalog describes which targets are
 allowed by configuration. Named REST providers, webhook destinations/routes
 and host-agent endpoints continue to use their existing names and configuration.
+
+A remote Compose mapping can use a separately configured host route:
+
+```json
+{"lab-compose":{"host":"ssh:lab","remote_socket":"/run/docker.sock","compose_project":"lab","compose_file":"/srv/lab/compose.yaml"},"agent-compose":{"host":"agent:agent.lab","remote_socket":"/var/run/docker.sock","compose_project":"app","compose_file":"/srv/app/compose.yaml"}}
+```
+
+`ssh:` selects managed SSH and `agent:` selects an outbound Agent alias, even
+when their aliases collide. The host must already be configured through the
+existing host configuration. These mappings support Compose service discovery
+and stack status, as well as Compose apply, service update and lifecycle operations through the existing policy and selected host route. Remote command output is subject to the existing host transport limits.

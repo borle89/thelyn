@@ -7,6 +7,7 @@ import json
 import re
 import base64
 import binascii
+import shlex
 
 from .action_policy import CATEGORIES
 from .policy_runtime import Actor, Role
@@ -93,11 +94,11 @@ _SECRET = re.compile(r"password|secret|token|credential|authorization|content_ba
 
 def _redact(value):
     if isinstance(value, dict):
-        return {key: ("[redacted]" if _SECRET.search(key) else _redact(item))
+        return {key: ("[redacted]" if _SECRET.search(key) or key in {"argv", "shell", "command", "env", "content", "script"} else _redact(item))
                 for key, item in value.items()}
     if isinstance(value, list):
         return [_redact(item) for item in value]
-    return value
+    return "[redacted]" if isinstance(value, str) else value
 
 
 def _text(pair, lang):
@@ -106,6 +107,21 @@ def _text(pair, lang):
 
 def _hidden(name, value):
     return f'<input type="hidden" name="{escape(name)}" value="{escape(str(value), quote=True)}">'
+
+
+def _command_preview(details):
+    # Arbitrary arguments can contain credentials or file bodies.
+    safe = {"systemctl", "service", "docker", "podman", "kubectl", "apt", "apt-get",
+            "start", "stop", "restart", "status", "enable", "disable", "install", "remove",
+            "update", "exec", "ps", "logs"}
+    value = details.get("argv", details.get("shell", details.get("command")))
+    try:
+        words = shlex.split(value) if isinstance(value, str) else value
+    except ValueError:
+        return "[redacted]"
+    if not isinstance(words, list) or not words:
+        return None
+    return " ".join(word if isinstance(word, str) and word in safe else "[redacted]" for word in words[:12]) + (" …" if len(words) > 12 else "")
 
 
 def _form(path, csrf, command, **fields):
@@ -233,8 +249,16 @@ class PolicyPages:
 
     def approvals(self,csrf,language):
         t=lambda en,de:_text((en,de),language)
-        rows=self.queue.waiting(self.actor)
+        rows=self.queue.history(self.actor)
         body=[f'<p>{t("Pending approvals","Offene Freigaben")}: {sum(row["state"]=="waiting" for row in rows)}</p>']
+        body.append(f'<p><a href="/operator/approvals">{t("Refresh status", "Status aktualisieren")}</a></p>')
+        if any(row["state"] in {"waiting", "approved", "started"} for row in rows):
+            body.append('<script src="/policy.js" defer></script><span data-approval-refresh hidden></span>')
+        states = {"waiting": ("Waiting for decision", "Wartet auf Entscheidung"),
+                  "approved": ("Approved; waiting to start", "Freigegeben; wartet auf Start"),
+                  "started": ("Started; outcome not yet known", "Gestartet; Ergebnis noch unbekannt"),
+                  "completed": ("Completed", "Abgeschlossen"), "denied": ("Denied", "Abgelehnt"),
+                  "failed": ("Failed", "Fehlgeschlagen"), "expired": ("Expired", "Abgelaufen")}
         for row in rows:
             job=row["job_id"]
             identity = row["actor"]["identity"]
@@ -244,16 +268,22 @@ class PolicyPages:
             except (OSError,ValueError):
                 metadata = None
             label = metadata[0] if metadata else (t("Unknown client","Unbekannter Client")
-                                                  if identity.startswith("ai:") else identity)
+                                                  if identity.startswith("ai:") else t("Unnamed OIDC client", "Unbenannter OIDC-Client")
+                                                  if identity.startswith("oidc:") else identity)
             status = f' ({t("revoked","widerrufen")})' if metadata and not metadata[1] else ""
-            body.append(f'<article id="approval-{escape(job)}"><h2>{escape(row["operation_id"])}</h2>'
+            action_label = ", ".join(_text(_ACTIONS[a], language) for a in row["actions"])
+            body.append(f'<article id="approval-{escape(job)}"><h2>{escape(action_label)}</h2>'
                         f'<p>{t("Target","Ziel")}: {escape(row["target"] or "-")} &middot; {t("Initiator","Ausl&ouml;ser")}: {escape(label)}{status}</p>'
                         f'<p>{t("Actions","Aktionen")}: {escape(", ".join(_text(_ACTIONS[a],language) for a in row["actions"]))}</p>')
-            if identity.startswith("ai:"):
+            body.append(f'<p>{t("Status", "Status")}: {t(*states[row["state"]])}</p>')
+            if identity.startswith(("ai:", "oidc:")):
                 body.append(f'<details><summary>{t("Client identity","Client-Identit&auml;t")}</summary><p>{escape(identity)}</p></details>')
             details=self.queue.details(self.actor,job)
             is_file = row["operation_id"] == "host-agent.file_write"
             if details is not None:
+                preview = _command_preview(details)
+                if preview is not None:
+                    body.append(f'<p>{t("Command", "Befehl")}: <code>{escape(preview)}</code></p>')
                 shown = dict(details)
                 if is_file:
                     shown.pop("content_base64", None)
@@ -265,8 +295,6 @@ class PolicyPages:
                 body.append(_form(APPROVALS,csrf,"decide",job_id=job)
                             +_button(t("Approve","Freigeben"),"decision","approve")
                             +_button(t("Deny","Ablehnen"),"decision","deny")+'</form>')
-            else:
-                body.append(f'<p>{t("Approved; waiting for continuation","Freigegeben; wartet auf Fortsetzung")}</p>')
             body.append("</article>")
         return "".join(body)
 
@@ -408,6 +436,9 @@ SCRIPT = """
       });
     }
     changed();
+  }
+  if (document.querySelector('[data-approval-refresh]')) {
+    setInterval(() => { if (!document.querySelector('details[open]') && document.activeElement === document.body) location.reload(); }, 10000);
   }
   const remaining = () => {
     for (const item of document.querySelectorAll('[data-policy-remaining]')) {

@@ -70,7 +70,9 @@ class GatewayHealthTests(unittest.IsolatedAsyncioTestCase):
         sessions = {identity: object() for identity in ids}
         calls = []
         async def request(identity, arguments, *, expected):
-            calls.append(identity)
+            calls.append((identity, arguments["operation"]))
+            if arguments["operation"] == "package_worker":
+                return {"available": True}
             return {"status": "ok", "version": "v0.2.0", "platform": "linux/amd64", "protocol": 1}
         profile = {"disks": [{"name": "disk" + str(i), "description": "x" * 240} for i in range(16)]}
         profiles = SimpleNamespace(snapshot=lambda *args, **kwargs: {"profile": profile, "profile_status": "observed", "profile_observed_at": "now"})
@@ -85,7 +87,8 @@ class GatewayHealthTests(unittest.IsolatedAsyncioTestCase):
             if cursor is None:
                 break
         self.assertEqual(seen, ids)
-        self.assertEqual(calls, ids)
+        self.assertEqual([identity for identity, op in calls if op == "health"], ids)
+        self.assertEqual([identity for identity, op in calls if op == "package_worker"], ids)
 
 class ProgressAndProfileTests(unittest.TestCase):
     def test_progress_accumulates_unique_rows_across_pages(self):

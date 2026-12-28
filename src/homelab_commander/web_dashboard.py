@@ -129,7 +129,8 @@ def render(t, *, signed, snap=None, release=None, tune_actions=None, pending_cou
     offline = sum(row.get("connection") == "offline" for row in rows or ())
     unknown = len(rows or ()) - connected - offline
     newer = sum(row.get("newer") is True for row in rows or ()) if snap.get("release_status") == "fresh" else None
-    versions_complete = rows is not None and newer is not None and all(row.get("newer") is not None for row in rows)
+    versions_complete = rows is not None and newer is not None and all(
+        row.get("newer") is not None and row.get("installation") == "complete" for row in rows)
     packages, packages_complete = package_summary(tune_actions)
     server_newer = _available_server(release)
     events, history_available = retained(history_path, audit_path)

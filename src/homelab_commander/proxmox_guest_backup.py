@@ -21,22 +21,23 @@ def backup_arguments(args: dict) -> bool:
             and guest_arguments({key: args[key] for key in ("node", "kind", "vmid")}))
 
 
-def guest_backup(args: dict) -> str:
+def guest_backup(args: dict, *, api=None) -> str:
+    api = api or _api
     if not backup_arguments(args):
         raise ProxmoxAdminError("provide one exact guest and backup storage")
     node, vmid, storage = args["node"], args["vmid"], args["storage"]
-    guest = _api(_guest_path(args) + "/status/current")
+    guest = api(_guest_path(args) + "/status/current")
     if (type(guest) is not dict or guest.get("status") not in ("running", "stopped")
             or guest.get("vmid", vmid) != vmid):
         raise ProxmoxAdminError("Proxmox did not confirm the requested guest")
-    available = _api(f"/nodes/{node}/storage?content=backup")
+    available = api(f"/nodes/{node}/storage?content=backup")
     if type(available) is not list or not any(
         type(row) is dict and row.get("storage") == storage
         and type(row.get("active")) in (bool, int) and row["active"] == 1
         and row.get("enabled", 1) == 1 for row in available
     ):
         raise ProxmoxAdminError("requested storage is not active for backups on this node")
-    task = _api(f"/nodes/{node}/vzdump", submit=True, form={
+    task = api(f"/nodes/{node}/vzdump", submit=True, form={
         "vmid": str(vmid), "storage": storage, "mode": "snapshot", "compress": "zstd", "remove": "0",
     })
     identity = _UPID.fullmatch(task) if isinstance(task, str) else None

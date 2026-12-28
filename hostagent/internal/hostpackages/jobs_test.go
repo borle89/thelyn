@@ -2,7 +2,9 @@ package hostpackages
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -128,6 +130,51 @@ func TestDNFAndAPKSelectedReadback(t *testing.T) {
 		got := Execute(context.Background(), Request{JobID: id, Action: "apply", Packages: []string{name}}, manager, run)
 		if got.Status != "applied" || got.Changed != 1 || !changed {
 			t.Fatal(got)
+		}
+	}
+}
+
+func TestLargeNativeApplyReadback(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		names := []string{}
+		var candidates strings.Builder
+		for i := 0; i < 125; i++ {
+			name := fmt.Sprintf("pkg%03d", i)
+			names = append(names, name)
+			fmt.Fprintf(&candidates, "%s/stable 2 amd64 [upgradable from: 1]\n", name)
+		}
+		applied := false
+		run := func(_ context.Context, bin string, args ...string) (string, int) {
+			switch bin {
+			case "apt":
+				return candidates.String(), 0
+			case "dpkg-query":
+				if applied {
+					return "2", 0
+				}
+				return "1", 0
+			case "apt-get":
+				expected := []string{"-y", "upgrade"}
+				if !all {
+					expected = append([]string{"-y", "--only-upgrade", "install"}, names...)
+				}
+				if !reflect.DeepEqual(args, expected) {
+					t.Fatalf("unexpected command: %v", args)
+				}
+				applied = true
+				return "", 0
+			default:
+				t.Fatalf("unexpected executable: %s", bin)
+				return "", 1
+			}
+		}
+		r := Request{JobID: id, Action: "apply", All: all, Packages: names}
+		if all {
+			r.Packages = []string{}
+		}
+		result := Execute(context.Background(), r, "apt", run)
+		if result.Status != "applied" || result.Changed != 125 || len(result.Changes) != 125 || result.Truncated {
+			t.Fatalf("%+v", result)
 		}
 	}
 }

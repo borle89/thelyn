@@ -5,7 +5,6 @@ import io
 import json
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import tempfile
 import unittest
@@ -32,10 +31,10 @@ class InstallTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "install"
 
-    def prepare(self, path=None):
+    def prepare(self, path=None, *, address="127.0.0.1"):
         with patch.object(installer.os, "chown"):
             installer.prepare(self.root, self.root.with_name("uninstall"), "fixture-ce",
-                              "local/core:fixture", "local/http:fixture", 28544, 28543, path)
+                              "local/core:fixture", "local/http:fixture", 28544, 28543, path, address=address)
 
     def test_prepare_private_files_and_ownership(self):
         self.prepare()
@@ -89,7 +88,7 @@ class InstallTest(unittest.TestCase):
             commands.append(["verified"])
 
         with patch.object(installer.os, "geteuid", return_value=0), patch.object(installer.os, "chown"), \
-                patch.object(installer, "run", side_effect=run), \
+                patch.object(installer, "run", side_effect=run), patch.object(installer, "detect_address", return_value="192.168.1.25"), \
                 patch.object(installer, "capture_inventory"), patch.object(installer, "verify_services", side_effect=verify), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(installer.main([str(self.root), "--project", "fixture-ce"]), 0)
@@ -104,7 +103,38 @@ class InstallTest(unittest.TestCase):
         self.assertLess(start, verified)
         self.assertLess(verified, setup)
         self.assertTrue((self.root / "uninstall-ownership.json").is_file())
+        self.assertIn("COMMANDER_HTTP_AUTHORITY='192.168.1.25:18543'", (self.root / ".env").read_text())
         self.assertEqual(sum(args[:2] == ["docker", "build"] for args in commands), 2)
+
+    def test_detect_lan_and_reject_ambiguous_or_public_addresses(self):
+        def output(value):
+            return subprocess.CompletedProcess([], 0, json.dumps(value), "")
+        routes = [{"dev": "eth0"}]
+        addresses = [{"ifname": "eth0", "addr_info": [{"local": "192.168.5.7", "scope": "global"}]}]
+        with patch.object(installer, "run", side_effect=[output(routes), output(addresses)]):
+            self.assertEqual(installer.detect_address(), "192.168.5.7")
+        addresses[0]["addr_info"].append({"local": "10.1.2.3", "scope": "global"})
+        with patch.object(installer, "run", side_effect=[output(routes), output(addresses)]):
+            with self.assertRaisesRegex(ValueError, "--address"):
+                installer.detect_address()
+        for value in ("0.0.0.0", "8.8.8.8", "localhost", "::1"):
+            with self.assertRaises(ValueError):
+                installer.bind_address(value)
+        self.assertEqual(installer.bind_address("127.0.0.1"), "127.0.0.1")
+
+    def test_lan_compose_config(self):
+        if not shutil.which("docker") or subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+            self.skipTest("Compose plugin unavailable")
+        self.prepare(address="192.168.5.7")
+        config = json.loads(installer.compose(self.root, "config", "--format", "json", capture=True).stdout)
+        services = config["services"]
+        for service, port in (("mcp", "28543"), ("web-ui", "28544")):
+            self.assertEqual(services[service]["ports"][0]["host_ip"], "192.168.5.7")
+            self.assertEqual(str(services[service]["ports"][0]["published"]), port)
+            self.assertEqual(services[service]["environment"]["HOMELAB_COMMANDER_POLICY_STATE_DIR"], "/var/lib/commander/policy")
+            self.assertTrue(any(v["source"] == "commander-state" for v in services[service]["volumes"]))
+        self.assertEqual(services["mcp"]["environment"]["COMMANDER_HTTP_AUTHORITY"], "192.168.5.7:28543")
+        self.assertEqual(services["web-ui"]["environment"]["HOMELAB_COMMANDER_AI_LOCAL_MCP_URL"], "http://192.168.5.7:28543/mcp")
 
     def test_project_collision_does_not_adopt_resources(self):
         data = configuration("fixture-ce")
@@ -119,13 +149,13 @@ class InstallTest(unittest.TestCase):
         if result.returncode:
             self.skipTest("Compose plugin unavailable")
         socket_path = Path(self.temp.name) / "docker.sock"
-        with socket.socket(socket.AF_UNIX) as fixture:
-            fixture.bind(str(socket_path))
-            self.prepare(socket_path)
-            config = json.loads(installer.compose(self.root, "config", "--format", "json", capture=True).stdout)
-            direct = installer.run(["docker", "compose", "config", "--format", "json"], cwd=self.root,
-                                   env=installer.clean_environment(), capture=True)
-            self.assertEqual(config, json.loads(direct.stdout))
+        # Compose config only needs a path; it does not connect to the socket.
+        socket_path.touch()
+        self.prepare(socket_path)
+        config = json.loads(installer.compose(self.root, "config", "--format", "json", capture=True).stdout)
+        direct = installer.run(["docker", "compose", "config", "--format", "json"], cwd=self.root,
+                               env=installer.clean_environment(), capture=True)
+        self.assertEqual(config, json.loads(direct.stdout))
         services = config["services"]
         self.assertEqual(set(services), installer.SERVICES)
         self.assertEqual(config["name"], "fixture-ce")
@@ -179,11 +209,13 @@ class Reply(io.BytesIO):
 class MCPProbeTest(unittest.TestCase):
     def test_authenticated_query_includes_negotiated_headers(self):
         requests = []
+        urls = []
         tool_names = ("operation_discover", "operation_query", "operation_execute", "operation_job",
                       "operation_transfer", "operation_configure")
 
         class Transport:
             def open(self, request, timeout):
+                urls.append(request.full_url)
                 msg = json.loads(request.data)
                 requests.append((msg, request.headers))
                 method = msg["method"]
@@ -198,7 +230,8 @@ class MCPProbeTest(unittest.TestCase):
                 return Reply({"jsonrpc": "2.0", "id": 3,
                               "result": {"content": [{"type": "text", "text": "fixture"}]}})
 
-        installer.probe_mcp(Transport(), 28543, "fixture-credential")
+        installer.probe_mcp(Transport(), 28543, "fixture-credential", address="192.168.5.7")
+        self.assertEqual(set(urls), {"http://192.168.5.7:28543/mcp"})
         self.assertEqual([x[0]["method"] for x in requests],
                          ["initialize", "notifications/initialized", "tools/list", "tools/call"])
         self.assertEqual(requests[-1][0]["params"]["arguments"]["operation"], "core.commander_info")

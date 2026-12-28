@@ -40,19 +40,19 @@ These screenshots show a fresh example installation, not production infrastructu
 
 ### Install from GitHub Container Registry (recommended)
 
-Install **Thelyn Community v1.0.1** on a fresh Linux amd64 host with Git, Python 3.11+, Docker Engine, Docker Compose and sudo/root access. The official images are public: no GitHub account, registry login or local image build is needed.
+Install **Thelyn Community v1.0.2** on a fresh Linux amd64 host with Git, Python 3.11+, Docker Engine, Docker Compose and sudo/root access. The official images are public: no GitHub account, registry login or local image build is needed.
 
 First [verify the signed release evidence](docs/QUICKSTART.md#verify-the-published-release). Then run the following commands on your installation host (stop if any command fails):
 
 ```sh
 (
 set -e
-git clone --branch v1.0.1 --depth 1 https://github.com/borle89/thelyn.git
+git clone --branch v1.0.2 --depth 1 https://github.com/borle89/thelyn.git
 cd thelyn
-test "$(git rev-parse HEAD)" = 3fc98f539e76f5a0ccf7febf74b0d4a18630e16f
+test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["source"]["commit"])')"
 
-CORE=ghcr.io/borle89/thelyn@sha256:3ab8188c4da2f17fd4437bb4560331b472bcfe16e2136cc1345bb4eca24a1906
-HTTP=ghcr.io/borle89/thelyn@sha256:8ae74fd50a9f461a11a3a86afc5697e749d2651b6040a0a08980401c0b2ab528
+CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="core"))')"
+HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.2/release-evidence.json"))["images"] if i["component"]=="http"))')"
 sudo docker pull "$CORE"
 sudo docker pull "$HTTP"
 sudo python3 scripts/install_ce.py /opt/thelyn \
@@ -60,7 +60,7 @@ sudo python3 scripts/install_ce.py /opt/thelyn \
 )
 ```
 
-The installer starts the Web UI, authenticated MCP and persistent services, verifies readiness and prints a one-time setup password in your terminal. Open [http://127.0.0.1:18544/setup](http://127.0.0.1:18544/setup) on the host. For a browser on another device, follow the [SSH tunnel instructions](docs/QUICKSTART.md#3-generate-a-one-time-password-and-sign-in) or configure [HTTPS](docs/HTTPS.md).
+The installer starts the Web UI, authenticated MCP and persistent services, verifies readiness and prints a one-time setup password in your terminal. The installer prints the selected LAN Web address and separate MCP address. For browser sign-in, follow the [SSH tunnel instructions](docs/QUICKSTART.md#3-generate-a-one-time-password-and-sign-in) or configure [HTTPS](docs/HTTPS.md).
 
 `--local-docker` connects the installation host as your first Docker target and gives Core access to its Docker daemon. Omit it if you only want to connect remote targets. This is a fresh installation; follow the existing update workflow for an installed instance.
 

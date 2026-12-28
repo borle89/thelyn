@@ -94,6 +94,11 @@ class HeaderBrowserTest(unittest.TestCase):
         self.snapshot["items"]=self.snapshot["items"][:1]
         _, html, _=self.call("/operator/mcp-settings")
         header=re.search(r'<div class="header-versions">.*?</div>',html,re.S).group()
+        self.assertEqual(header.count('class="version-dot current"'),1)
+        self.assertEqual(header.count('class="version-dot unknown"'),1)
+        self.snapshot["items"][0]["installation"] = "complete"
+        _, html, _=self.call("/operator/mcp-settings")
+        header=re.search(r'<div class="header-versions">.*?</div>',html,re.S).group()
         self.assertEqual(header.count('class="version-dot current"'),2)
         self.channel["status"]="not_configured"
         self.snapshot["items"]=[]

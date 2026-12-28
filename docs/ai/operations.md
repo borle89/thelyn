@@ -16,6 +16,13 @@ Except discovery, every envelope is exactly `{"operation":"module.resource",
 `read_only`; job/transfer/configure may include reads, so do not infer safety
 from the name alone. Do not invent separate Docker/Proxmox MCP tools.
 
+Search discovery for a structured operation that matches the requested effect and use
+it when available. Generic command and shell execution are separate actions
+governed by the existing `shell.command` policy; they can exercise all
+privileges of the target execution identity. Shell text and arbitrary argv are
+not reliably interpreted as the structured effects they may perform. An
+explicit argv beginning with sudo also invokes `sudo.execute` policy.
+
 Illustrative client call descriptions (tool name and arguments):
 
 ```json

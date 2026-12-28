@@ -44,7 +44,7 @@ def task_arguments(args: dict) -> bool:
     )
 
 
-def _api(path: str, *, submit: bool = False, form: dict[str, str] | None = None, update: bool = False):
+def _api(path: str, *, submit: bool = False, form: dict[str, str] | None = None, update: bool = False, delete: bool = False):
     from .credentials import resolve_token
     from .proxmox import ProxmoxError, _configuration, _https_context
 
@@ -58,14 +58,14 @@ def _api(path: str, *, submit: bool = False, form: dict[str, str] | None = None,
         url + "/api2/json" + path,
         headers={"Authorization": "PVEAPIToken=" + credential, "Accept": "application/json"},
         data=urlencode(form or {}).encode() if submit or update else None,
-        method="PUT" if update else "POST" if submit else "GET",
+        method="DELETE" if delete else "PUT" if update else "POST" if submit else "GET",
     )
     opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=context))
     try:
         with opener.open(request, timeout=10) as response:
             payload = response.read(_RESPONSE_LIMIT + 1)
     except (OSError, urllib.error.URLError, TimeoutError):
-        if submit or update:
+        if submit or update or delete:
             raise ProxmoxAdminError("Proxmox did not confirm the submission; check guest status before retrying") from None
         raise ProxmoxAdminError("Proxmox request failed") from None
     try:
@@ -80,28 +80,31 @@ def _guest_path(args: dict) -> str:
     return f"/nodes/{args['node']}/{_KINDS[args['kind']]}/{args['vmid']}"
 
 
-def guest_status(args: dict) -> str:
+def guest_status(args: dict, *, api=None) -> str:
+    api = api or _api
     if not guest_arguments(args):
         raise ProxmoxAdminError("invalid guest")
-    data = _api(_guest_path(args) + "/status/current")
+    data = api(_guest_path(args) + "/status/current")
     if type(data) is not dict or not isinstance(data.get("status"), str):
         raise ProxmoxAdminError("Proxmox guest status unavailable")
     return json.dumps({**args, "status": data["status"]})
 
 
-def guest_power(args: dict) -> str:
+def guest_power(args: dict, *, api=None) -> str:
+    api = api or _api
     if not guest_arguments(args, change=True):
         raise ProxmoxAdminError("invalid guest action")
-    task = _api(_guest_path(args) + "/status/" + args["action"], submit=True)
+    task = api(_guest_path(args) + "/status/" + args["action"], submit=True)
     if not isinstance(task, str) or not _TASK_ID.fullmatch(task):
         raise ProxmoxAdminError("Proxmox did not return a confirmed task reference")
     return json.dumps({"state": "submitted", "node": args["node"], "task": task})
 
 
-def task_status(args: dict) -> str:
+def task_status(args: dict, *, api=None) -> str:
+    api = api or _api
     if not task_arguments(args):
         raise ProxmoxAdminError("invalid task")
-    item = _api(f"/nodes/{args['node']}/tasks/{quote(args['task'], safe='')}/status")
+    item = api(f"/nodes/{args['node']}/tasks/{quote(args['task'], safe='')}/status")
     if type(item) is not dict or not isinstance(item.get("status"), str):
         raise ProxmoxAdminError("Proxmox task status unavailable")
     return json.dumps({key: item[key] for key in ("status", "exitstatus") if isinstance(item.get(key), str)})
@@ -128,20 +131,22 @@ def snapshots(args: dict) -> str:
     ])
 
 
-def snapshot_create(args: dict) -> str:
+def snapshot_create(args: dict, *, api=None) -> str:
+    api = api or _api
     if not snapshot_arguments(args):
         raise ProxmoxAdminError("invalid snapshot request")
-    task = _api(_guest_path(args) + "/snapshot", submit=True, form={"snapname": args["snapshot"]})
+    task = api(_guest_path(args) + "/snapshot", submit=True, form={"snapname": args["snapshot"]})
     if not isinstance(task, str) or not _TASK_ID.fullmatch(task):
         raise ProxmoxAdminError("Proxmox did not return a confirmed snapshot task")
     return json.dumps({"state": "submitted", "node": args["node"], "task": task,
                        "snapshot": args["snapshot"]})
 
-def snapshot_rollback(args: dict) -> str:
+def snapshot_rollback(args: dict, *, api=None) -> str:
+    api = api or _api
     if not snapshot_arguments(args):
         raise ProxmoxAdminError("invalid snapshot request")
     path = _guest_path(args) + "/snapshot/" + quote(args["snapshot"], safe="") + "/rollback"
-    task = _api(path, submit=True)
+    task = api(path, submit=True)
     if not isinstance(task, str) or not _TASK_ID.fullmatch(task):
         raise ProxmoxAdminError("Proxmox did not return a confirmed rollback task")
     return json.dumps({"state": "submitted", "node": args["node"], "task": task,
@@ -186,10 +191,11 @@ def _configuration_arguments(args):
             and all(type(args[key]) is int and args[key] > 0 for key in ("cores", "memory") if key in args))
 
 
-def guest_config(args):
+def guest_config(args, *, api=None):
+    api = api or _api
     if not guest_arguments(args):
         raise ProxmoxAdminError("invalid guest")
-    item = _api(_guest_path(args) + "/config")
+    item = api(_guest_path(args) + "/config")
     if not isinstance(item, dict) or not isinstance(item.get("digest"), str):
         raise ProxmoxAdminError("Proxmox guest configuration unavailable")
     from .proxmox_guest_startup import startup_view
@@ -241,31 +247,33 @@ def _clone_task_matches(args, task):
     return len(parts) >= 8 and parts[1] == args["node"] and parts[5:7] == [expected, str(args["vmid"])]
 
 
-def guest_clone(args: dict) -> str:
+def guest_clone(args: dict, *, api=None) -> str:
+    api = api or _api
     if not clone_arguments(args):
         raise ProxmoxAdminError("provide a distinct guest ID, guest name and storage")
     name_field = "name" if args["kind"] == "vm" else "hostname"
     form = {"newid": str(args["newid"]), "full": "1", "storage": args["storage"], name_field: args["name"]}
     # Proxmox owns the destination allocation lock and refuses an already used ID.
-    task = _api(_guest_path(args) + "/clone", submit=True, form=form)
+    task = api(_guest_path(args) + "/clone", submit=True, form=form)
     if not _clone_task_matches(args, task):
         raise ProxmoxAdminError("Proxmox clone task did not match the selected source")
     return json.dumps({"state": "submitted", "task": task, "node": args["node"], "newid": args["newid"]})
 
 
-def guest_clone_check(args: dict) -> str:
+def guest_clone_check(args: dict, *, api=None) -> str:
+    api = api or _api
     if not clone_arguments(args, check=True):
         raise ProxmoxAdminError("clone task does not match the selected source")
-    task = json.loads(task_status({"node": args["node"], "task": args["task"]}))
+    task = json.loads(task_status({"node": args["node"], "task": args["task"]}, api=api))
     status = task.get("status")
     if status != "stopped":
         return json.dumps({"state": "pending", "task_status": status})
     if task.get("exitstatus") != "OK":
         return json.dumps({"state": "failed", "task_status": status, "exitstatus": task.get("exitstatus")})
     guest = {"node": args["node"], "kind": args["kind"], "vmid": args["newid"]}
-    current = _api(_guest_path(guest) + "/config")
+    current = api(_guest_path(guest) + "/config")
     name_field = "name" if args["kind"] == "vm" else "hostname"
-    runtime = json.loads(guest_status(guest))
+    runtime = json.loads(guest_status(guest, api=api))
     if (not isinstance(current, dict) or current.get(name_field) != args["name"]
             or current.get("lock") in {"clone", "create"} or runtime["status"] != "stopped"):
         return json.dumps({"state": "not_verified", "newid": args["newid"]})
@@ -294,3 +302,30 @@ def guest_usage(args: dict) -> str:
         if type(value) is int and value >= 0:
             usage[name] = value
     return json.dumps(usage)
+
+
+def migration_arguments(args: dict) -> bool:
+    return (isinstance(args, dict) and set(args) == {"node", "kind", "vmid", "destination_node"}
+            and guest_arguments({key: args[key] for key in ("node", "kind", "vmid")})
+            and isinstance(args["destination_node"], str) and _NODE.fullmatch(args["destination_node"]) is not None
+            and args["destination_node"] != args["node"])
+
+
+def guest_migrate(args: dict, *, api=None) -> str:
+    api = api or _api
+    if not migration_arguments(args):
+        raise ProxmoxAdminError("invalid guest migration")
+    task = api(_guest_path(args) + "/migrate", submit=True, form={"target": args["destination_node"]})
+    if not isinstance(task, str) or not _TASK_ID.fullmatch(task):
+        raise ProxmoxAdminError("Proxmox did not return a confirmed migration task")
+    return json.dumps({"state": "submitted", "node": args["node"], "task": task})
+
+
+def guest_delete(args: dict, *, api=None) -> str:
+    api = api or _api
+    if not isinstance(args, dict) or not guest_arguments(args):
+        raise ProxmoxAdminError("invalid guest")
+    task = api(_guest_path(args), delete=True)
+    if not isinstance(task, str) or not _TASK_ID.fullmatch(task):
+        raise ProxmoxAdminError("Proxmox did not return a confirmed deletion task")
+    return json.dumps({"state": "submitted", "node": args["node"], "task": task})

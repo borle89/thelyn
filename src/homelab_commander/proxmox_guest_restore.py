@@ -41,20 +41,21 @@ def _matching_task(args, task):
                 and int(match["vmid"]) == args["vmid"])
 
 
-def guest_restore(args: dict) -> str:
+def guest_restore(args: dict, *, api=None) -> str:
+    api = api or _api
     if not restore_arguments(args):
         raise ProxmoxAdminError("provide a supported storage backup and one new Proxmox guest ID")
     node, kind, vmid, storage, volume = (args[key] for key in ("node", "kind", "vmid", "storage", "volume"))
     route, _, content = _KINDS[kind]
     source = volume.split(":", 1)[0]
-    items = _api(f"/nodes/{node}/storage/{source}/content?content=backup")
+    items = api(f"/nodes/{node}/storage/{source}/content?content=backup")
     if type(items) is not list or not any(type(row) is dict and row.get("volid") == volume for row in items):
         raise ProxmoxAdminError("requested backup volume was not found on this node")
-    stores = _api(f"/nodes/{node}/storage?content={content}")
+    stores = api(f"/nodes/{node}/storage?content={content}")
     if type(stores) is not list or not any(type(row) is dict and row.get("storage") == storage
                                         and row.get("active") == 1 and row.get("enabled", 1) == 1 for row in stores):
         raise ProxmoxAdminError("target storage is not active for this guest kind")
-    available = _api("/cluster/nextid?" + urlencode({"vmid": vmid}))
+    available = api("/cluster/nextid?" + urlencode({"vmid": vmid}))
     if type(available) not in (str, int) or str(available) != str(vmid):
         raise ProxmoxAdminError("Proxmox did not confirm the requested guest ID is free")
     form = {"vmid": str(vmid), "force": "0", "start": "0", "storage": storage}
@@ -62,7 +63,7 @@ def guest_restore(args: dict) -> str:
         form["archive"] = volume
     else:
         form.update(ostemplate=volume, restore="1")
-    task = _api(f"/nodes/{node}/{route}", submit=True, form=form)
+    task = api(f"/nodes/{node}/{route}", submit=True, form=form)
     if not _matching_task(args, task):
         raise ProxmoxAdminError("Proxmox did not confirm the restore task; inspect before retrying")
     return json.dumps({"state": "submitted", "node": node, "kind": kind, "vmid": vmid, "task": task})
@@ -73,12 +74,13 @@ def restore_status_arguments(args: dict) -> bool:
                 and _guest(args) and _matching_task(args, args["task"]))
 
 
-def guest_restore_status(args: dict) -> str:
+def guest_restore_status(args: dict, *, api=None) -> str:
     """Check the submitted task and the destination, not archive contents."""
+    api = api or _api
     if not restore_status_arguments(args):
         raise ProxmoxAdminError("invalid guest restore task")
     node, kind, vmid, task = (args[key] for key in ("node", "kind", "vmid", "task"))
-    report = _api(f"/nodes/{node}/tasks/{quote(task, safe='')}/status")
+    report = api(f"/nodes/{node}/tasks/{quote(task, safe='')}/status")
     if (type(report) is not dict or report.get("upid") != task
             or report.get("status") not in ("running", "stopped")):
         raise ProxmoxAdminError("Proxmox restore task status unavailable")
@@ -88,7 +90,7 @@ def guest_restore_status(args: dict) -> str:
     if report.get("exitstatus") != "OK":
         return json.dumps({**result, "state": "failed" if isinstance(report.get("exitstatus"), str) else "unconfirmed"})
     route = _KINDS[kind][0]
-    current = _api(f"/nodes/{node}/{route}/{vmid}/status/current")
+    current = api(f"/nodes/{node}/{route}/{vmid}/status/current")
     if (type(current) is not dict or type(current.get("vmid")) is not int
             or current["vmid"] != vmid or current.get("status") != "stopped"):
         raise ProxmoxAdminError("restore task finished but stopped destination is not confirmed")

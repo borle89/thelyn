@@ -9,31 +9,41 @@ PATH = "/operator/tune"
 
 
 def actions(env):
-    if not env.get("HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET"):
+    from .host_client import _gateway_call, _gateway_pages, _managed_profiles, package_candidates, package_check
+    native = bool(env.get("HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET"))
+    if not native and not env.get("HOMELAB_COMMANDER_SSH_STATE"):
         return None
-    from .host_client import _gateway_call, _gateway_pages
 
     def targets():
+        ssh = ["ssh:" + alias for alias in sorted(_managed_profiles(env))]
+        if not native:
+            return ssh
         report = _gateway_pages("package_targets")
         items = report.get("items") if isinstance(report, dict) else None
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise ValueError("Invalid Tune host list")
-        return items
+        return items + ssh
 
     return (targets,
-            lambda identity: _gateway_call(identity, {"operation": "package_candidates"}),
-            lambda identity: _gateway_call(identity, {"operation": "package_check"}))
+            lambda identity, offset=0: package_candidates(identity, offset) if identity.startswith("ssh:") else _gateway_call(identity, {"operation": "package_candidates", **({"offset": offset} if offset else {})}),
+            lambda identity: package_check(identity) if identity.startswith("ssh:") else _gateway_call(identity, {"operation": "package_check"}))
 
 
 def worker_available(identity):
     from .host_client import _gateway_call
+    if identity.startswith("ssh:"):
+        return True
     reply = _gateway_call(identity, {"operation": "package_worker"})
     return reply == {"available": True}
 
 
-def job_status(identity, job_id):
-    from .host_client import _gateway_call, _is_package_job
+def job_status(identity, job_id, offset=0):
+    from .host_client import _gateway_call, _is_package_job, package_job_status
+    if identity.startswith("ssh:"):
+        return package_job_status(identity, job_id, offset)
     request = {"operation": "package_job_status", "job_id": job_id}
+    if offset:
+        request["offset"] = offset
     if not _is_package_job(request):
         raise ValueError("Invalid host package job id")
     result = _gateway_call(identity, request)
@@ -50,7 +60,7 @@ def start_package_job(server, identity, job_id, mode, names):
               "all": mode == "all", "packages": names}
     if not _is_package_job({"operation": "package_job", **params}):
         raise ValueError("Invalid host package selection")
-    result = server.invoke_operator("host-agent.package_job", {"target": outbound_target_for_identity(identity), **params})
+    result = server.invoke_operator("host-agent.package_job", {"target": identity if identity.startswith("ssh:") else outbound_target_for_identity(identity), **params})
     if not isinstance(result, dict) or result.get("isError") is not False:
         raise ValueError("Host job not accepted or acceptance uncertain")
     try:
@@ -100,6 +110,9 @@ def render_job(target, job_id, result, t):
                 if isinstance(row, dict):
                     body += "<tr>" + "".join(f'<td>{escape(str(row.get(k) or "—"))}</td>' for k in ("name","before","after","status")) + "</tr>"
             body += "</tbody></table>"
+        if result.get("next_offset") is not None:
+            next_url = PATH + "?" + urlencode({"target": target, "job": job_id, "offset": result["next_offset"]})
+            body += f'<p><a href="{escape(next_url)}">{t("Next results", "Weitere Ergebnisse")}</a></p>'
     return body + "</section>"
 
 
@@ -122,7 +135,7 @@ def render(targets, selected, report, csrf, translate, *, error=False, package_a
     if error:
         body += f'<p role="status">{t("Package data unavailable.", "Paketdaten nicht erreichbar.")}</p>'
     if not targets:
-        return body + f'<p>{t("No enrolled host agents available.", "Keine gekoppelten Host-Agenten verfügbar.")}</p>'
+        return body + f'<p>{t("No hosts available. Add a managed SSH profile or enroll a host agent.", "Keine Hosts verfügbar. Ein verwaltetes SSH-Profil hinzufügen oder einen Host-Agenten koppeln.")}</p>'
     body += (f'<form method="get" action="{PATH}"><label>{t("Host", "Host")} <select name="target">')
     for target in targets:
         body += (f'<option value="{escape(target)}"{" selected" if target == selected else ""}>'
@@ -136,10 +149,10 @@ def render(targets, selected, report, csrf, translate, *, error=False, package_a
     if package_apply and not worker_available:
         body += f'<p role="status">{t("Native package worker unavailable; a compatible full Agent installation is required.", "Paketdienst nicht verfügbar; eine kompatible vollständige Agent-Installation ist erforderlich.")}</p>'
     package_apply = package_apply and worker_available
-    if package_apply and isinstance(report, dict) and report.get("connection") == "connected" and report.get("status") != "unsupported":
+    if package_apply and isinstance(report, dict) and (report.get("connection") == "connected" or selected.startswith("ssh:")) and report.get("status") != "unsupported":
         body += package_form(selected, csrf, "refresh", t("Check now", "Jetzt prüfen"))
         body += f'<p>{t("Refreshes repository metadata and checks candidates. Does not install updates.", "Aktualisiert die Paketquellen und prüft auf Updates. Installiert keine Updates.")}</p>'
-    elif not isinstance(report, dict) or report.get("status") != "unsupported":
+    if not isinstance(report, dict) or report.get("status") != "unsupported":
         body += (f'<form method="post" action="{PATH}/check">'
                  f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
                  f'<input type="hidden" name="target" value="{escape(selected)}">'
@@ -172,6 +185,16 @@ def render(targets, selected, report, csrf, translate, *, error=False, package_a
     if isinstance(candidates, dict):
         body += f'<p>{t("Package manager", "Paketmanager")}: {escape(str(candidates.get("manager") or "—"))}</p>'
         rows = candidates.get("packages")
+        total = candidates.get("total")
+        if total is not None:
+            body += f'<p>{t("Total candidates", "Kandidaten insgesamt")}: {escape(str(total))}</p>'
+        candidate_offset = candidates.get("offset", 0)
+        if candidate_offset:
+            prev = PATH + "?" + urlencode({"target": selected, "candidate_offset": max(0, candidate_offset - 100)})
+            body += f'<p><a href="{escape(prev)}">{t("Previous candidates", "Vorherige Kandidaten")}</a></p>'
+        if candidates.get("next_offset") is not None:
+            nxt = PATH + "?" + urlencode({"target": selected, "candidate_offset": candidates["next_offset"]})
+            body += f'<p><a href="{escape(nxt)}">{t("Next candidates", "Weitere Kandidaten")}</a></p>'
         if isinstance(rows, list) and rows:
             if can_install:
                 body += (f'<form method="post" action="{PATH}/job">'
@@ -191,7 +214,7 @@ def render(targets, selected, report, csrf, translate, *, error=False, package_a
             if can_install:
                 body += f'<button type="submit" name="mode" value="selected">{t("Install selected updates", "Ausgewählte Updates installieren")}</button></form>'
                 body += package_form(selected, csrf, "all", t("Install all updates", "Alle Updates installieren"))
-        elif rows == []:
+        elif rows == [] and not candidates.get("offset"):
             body += f'<p>{t("No updates available in the last successful cached check.", "Keine Updates verfügbar (letzte erfolgreiche lokale Prüfung).")}</p>'
         if candidates.get("truncated"):
             body += f'<p>{t("Candidate list is incomplete.", "Die Kandidatenliste ist unvollständig.")}</p>'

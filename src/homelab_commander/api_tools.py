@@ -10,7 +10,7 @@ _LEGACY_MODULES = frozenset({"commander", "compose", "docker", "proxmox"})
 _JOBS = {
     "gitea": frozenset({"ci_cancel", "ci_jobs", "ci_rerun_failed", "ci_runs", "workflow_dispatch"}),
     "proxmox": frozenset({"proxmox_clone_guest", "proxmox_create_snapshot", "proxmox_guest_backup",
-        "proxmox_guest_power", "proxmox_guest_restore", "proxmox_qemu_pause",
+        "proxmox_guest_power", "proxmox_guest_migrate", "proxmox_guest_delete", "proxmox_guest_restore", "proxmox_qemu_pause",
         "proxmox_restore_status", "proxmox_rollback_snapshot", "proxmox_task_status", "proxmox_verify_clone"}),
     "self-update": frozenset({"status", "submit"}),
     "host-agent": frozenset({"update_status", "package_job", "package_job_status"}),
@@ -45,9 +45,9 @@ def binding_category(module: str, resource: str, *, read_only: bool) -> str:
 
 
 DESCRIPTIONS = {
-    "operation_discover": "Discover available registered operations, targets and parameter schemas.",
+    "operation_discover": "Discover registered operations, targets and schemas. Prefer a matching structured operation over generic command or shell execution.",
     "operation_query": "Run a registered read or diagnostic operation.",
-    "operation_execute": "Run a registered action. Host and guest commands require an explicitly configured named operation.",
+    "operation_execute": "Run a registered action. Prefer a matching structured operation; command and shell execution has separate policy and the target identity’s privileges.",
     "operation_job": "Run a registered job operation.",
     "operation_transfer": "Run a registered data or file transfer operation.",
     "operation_configure": "Run a registered configuration operation.",
@@ -105,6 +105,9 @@ class Binding:
         result = {"id": self.id, "module": self.module, "tool": self.tool,
                   "description": self.description, "parameters": self.parameters,
                   "read_only": self.read_only, "web_read": web_read}
+        if self.id in {"host-agent.host_exec", "host-agent.guest_exec", "docker.docker_exec_container"}:
+            result["description"] += (" Prefer a matching structured operation. Generic execution is governed by "
+                                      "shell.command and can use the target execution identity’s full privileges.")
         target = self.parameters.get("properties", {}).get("target", {}).get("enum")
         if isinstance(target, (list, tuple)):
             result["targets"] = list(target)
@@ -178,9 +181,8 @@ def discover(registry_bindings, filters, available):
                 continue
             targets = host_targets.values()
             outbound_only = entry.resource in (
-                "file_read", "file_write", "observation_start", "observation_events",
-                "package_check", "package_candidates", "package_job", "package_job_status")
-            general_exec = entry.module == "host-agent" and entry.resource == "host_exec"
+                "observation_start", "observation_events")
+            general_exec = entry.module == "host-agent" and entry.resource in ("host_exec", "package_check", "package_candidates", "package_job", "package_job_status", "file_read", "file_write")
             managed_only = (entry.resource in ("host_logs", "guest_exec", "guest_logs", "linux_guest")
                             or (entry.module == "ssh" and entry.resource in {"test", "revoke"}))
             if outbound_only:
@@ -310,6 +312,7 @@ def docker_host_api_operations(env):
         targets = {"local": {"socket": env["HOMELAB_COMMANDER_DOCKER_SOCKET"]}}
     else:
         return None
+    targets = {name: cfg for name, cfg in targets.items() if "host" not in cfg}
     if not targets:
         return None
 

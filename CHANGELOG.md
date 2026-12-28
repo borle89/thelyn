@@ -2,6 +2,14 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.0.2 — 2026-12-28
+
+- Standard installation selects a LAN listener for Web and MCP on separate ports, with explicit address override.
+- Improved shared policy and approval display, plus actual structured operation routing across supported API, managed SSH and native Agent transports.
+- Expanded Docker, Compose and Proxmox operation coverage with readback, file creation/modification policy distinction, and explicit transport selection.
+- Tune supports managed SSH package jobs, complete candidate and result paging, and regular repair of older Host Agent installations with matching updater and worker units.
+- Fixed structured package action validation, remote volume removal validation and file operation discovery.
+
 ## 1.0.1 — 2026-12-26
 
 ### Fixed

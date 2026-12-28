@@ -1,8 +1,11 @@
-"""Manual, scoped image replacement for one configured local Compose service."""
+"""Manual, scoped image replacement for one configured Compose service."""
 import json
 from pathlib import Path
 import re
 import tempfile
+from contextlib import ExitStack
+
+from .targets import current_target
 
 from .compose import PROJECT_NAME, SERVICE_NAME, PROJECT, SERVICE, ONEOFF
 from .docker import DockerError, FULL_ID
@@ -72,7 +75,7 @@ def _hash(compose, command, service):
 
 
 def update_service(compose, *, project, service, expected_containers, expected_image_id, reference):
-    """Apply one immutable image via the existing selected local Compose adapter.
+    """Apply one immutable image via the existing selected Compose adapter.
 
     This does not save desired config, trigger an automatic rollback, alter scale,
     run a stack-wide command or make an automatic second attempt.
@@ -107,10 +110,18 @@ def update_service(compose, *, project, service, expected_containers, expected_i
         if records != before or _instances(compose, service, ids) != observed:
             raise DockerError("Compose deployment changed during update preparation; check again")
 
-    with tempfile.TemporaryDirectory() as work:
+    with ExitStack() as stack:
+        target = current_target("docker")
+        remote = target and "host" in target
+        work = None if remote else stack.enter_context(tempfile.TemporaryDirectory())
         def override(name, image):
-            path = Path(work) / (name + ".json")
-            path.write_text(json.dumps({"services": {service: {"image": image}}}), encoding="utf-8")
+            value = {"services": {service: {"image": image}}}
+            if remote:
+                from .remote_compose import staged_override
+                path = stack.enter_context(staged_override(target, value))
+            else:
+                path = Path(work) / (name + ".json")
+                path.write_text(json.dumps(value), encoding="utf-8")
             return [*command, "--file", str(path)]
 
         baseline = override("observed", old_ref)
@@ -124,7 +135,11 @@ def update_service(compose, *, project, service, expected_containers, expected_i
                   "previous_image_id": expected_image_id, "requested_image_id": None,
                   "previous_containers": sorted(ids)}
         try:
-            pulled = pull_image(compose.docker, target_ref)
+            if remote:
+                from .remote_compose import pull_remote_image
+                pulled = pull_remote_image(target, target_ref)
+            else:
+                pulled = pull_image(compose.docker, target_ref)
         except DockerError:
             return {**report, "outcome": "not_applied", "reason": "image_pull_unconfirmed"}
         new_image_id = pulled["image_id"]
