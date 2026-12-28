@@ -1,12 +1,12 @@
 # Contributing to Thelyn Community
 
-We welcome reproducible bug reports, questions, suggestions, documentation improvements and focused code contributions.
+Thelyn is currently developed by the project team. Public pull requests are limited to repository collaborators. We welcome reproducible bug reports, questions, feature requests and documentation suggestions through [GitHub Issues](https://github.com/borle89/thelyn/issues).
 
 ## Issues and support
 
 Use the repository’s **Issues** tab. Search existing issues first; include the version or source commit, environment, expected and actual behavior, and steps to reproduce. Describe the use case for a suggestion. Use synthetic examples and remove private data from screenshots and logs. See [SECURITY.md](SECURITY.md) for security issues.
 
-## Pull requests
+## Pull requests (collaborators only)
 
 - Explain the problem and the proposed change; link the related issue when available.
 - Keep changes focused. Include tests and update the documentation for observable behavior changes.
