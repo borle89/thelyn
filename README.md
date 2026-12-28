@@ -114,6 +114,8 @@ See [hourly release checks for Thelyn and Host Agents](docs/RELEASE-CHECK.md).
 
 ## Project information
 
+Thelyn is currently developed by the project team. Public pull requests are limited to repository collaborators. Bug reports, feature requests, questions and feedback are welcome through [GitHub Issues](https://github.com/borle89/thelyn/issues). Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+
 - [Changelog](CHANGELOG.md)
 - [Compatibility and supported environments](docs/COMPATIBILITY.md)
 - [Security and vulnerability reporting](SECURITY.md)
