@@ -2,6 +2,10 @@
 from http.client import HTTPConnection
 from pathlib import Path
 import re
+import html
+import json
+import shlex
+import tomllib
 import tempfile
 import threading
 import unittest
@@ -36,6 +40,60 @@ class RegistryTest(unittest.TestCase):
         for bad in ("https://user:password@example.com", "https://example.com/other", "https://example.com/mcp?q=x"):
             with self.assertRaises(ValueError):
                 normalize_endpoint(bad)
+
+    def test_endpoint_metadata_validation_and_defaults(self):
+        from homelab_commander.web_ai_clients import endpoint_defaults, normalize_endpoint
+        self.assertEqual(normalize_endpoint("https://[2001:db8::1]:8443/"),
+                         "https://[2001:db8::1]:8443/mcp")
+        self.assertEqual(normalize_endpoint("http://localhost:8080/mcp/"),
+                         "http://localhost:8080/mcp")
+        for bad in ("ftp://example.com/mcp", "https://example.com:invalid/mcp",
+                    "https://example.com/mcp#fragment", "https://example.com/mcp extra"):
+            with self.subTest(address=bad), self.assertRaises(ValueError):
+                normalize_endpoint(bad)
+        self.assertEqual(endpoint_defaults({"HOMELAB_COMMANDER_AI_LOCAL_MCP_URL":"invalid",
+                                            "HOMELAB_COMMANDER_AI_PUBLIC_MCP_URL":"https://remote.example/mcp/"}),
+                         ("", "https://remote.example/mcp"))
+        self.assertEqual(endpoint_defaults({"COMMANDER_HTTP_AUTHORITY":"localhost:8443"}),
+                         ("https://localhost:8443/mcp", ""))
+
+    def test_cli_setup_examples_use_configured_addresses_and_no_token(self):
+        from homelab_commander.web_ai_clients import AiClientPages
+        local = "http://localhost:18449/mcp"
+        public = "https://remote.example.invalid/mcp"
+        self.clients.save_endpoints(OPERATOR, local, public)
+        pages = AiClientPages(self.clients, OPERATOR)
+        _, token = self.clients.create_token(OPERATOR, "fixture")
+        page = pages.page("csrf", "en", section="command-line")
+        self.assertNotIn(token, page)
+        self.assertIn("Localhost refers to the client machine", page)
+        self.assertIn("Saved addresses do not verify connectivity", page)
+        for name, url in (("local", local), ("public", public)):
+            def value(client):
+                match = re.search(r'<textarea readonly id="' + name + '-' + client
+                                  + r'" rows="4">(.*?)</textarea>', page, re.S)
+                self.assertIsNotNone(match)
+                return html.unescape(match.group(1))
+            config = tomllib.loads(value("codex"))["mcp_servers"]["thelyn"]
+            self.assertEqual(config, {"url": url, "bearer_token_env_var": "THELYN_CODEX_TOKEN"})
+            args = shlex.split(value("claude"))
+            self.assertEqual(args[:4], ["claude", "mcp", "add-json", "thelyn"])
+            self.assertEqual(json.loads(args[4]), {"type": "http", "url": url,
+                             "headers": {"Authorization": "Bearer ${THELYN_CLAUDE_TOKEN}"}})
+            self.assertEqual(args[5:], ["--scope", "user"])
+        self.assertIn('data-copy-input="local-codex"', page)
+        self.assertIn('value="create-token"', page)
+        german = pages.page("csrf", "de", section="command-line")
+        self.assertIn("Gespeicherte Adressen bestätigen keine Verbindung", german)
+        self.assertIn("CLI-Einrichtung", german)
+        self.clients.save_endpoints(OPERATOR, local, "")
+        local_page = pages.page("csrf", "en", section="command-line")
+        self.assertIn('id="local-codex"', local_page)
+        self.assertNotIn('id="public-codex"', local_page)
+        self.clients.save_endpoints(OPERATOR, "", "")
+        empty_page = pages.page("csrf", "en", section="command-line")
+        self.assertNotIn('id="local-codex"', empty_page)
+        self.assertIn("Local MCP address not configured", empty_page)
 
     def test_hash_only_stable_identity_rotate_revoke_restart(self):
         client_id,token=self.clients.create_token(OPERATOR,"Codex CLI")
@@ -271,12 +329,12 @@ class ClientAttributionTests(unittest.TestCase):
         self.assertEqual(cycle(store,environ=env,read=lambda _:self.fail("Unexpected infrastructure call"))["inserted"],0)
         self.assertIn("Codex CLI",self.request("/operator/audit")[1])
         unknown=self.request("/operator/history?actor=ai%3A"+"f"*32)[1]
-        self.assertIn("Unknown client",unknown)
-        self.assertIn("ai:"+"f"*32,unknown)
+        self.assertIn("Unidentified connection",unknown)
+        self.assertNotIn("ai:"+"f"*32,unknown)
         status,body,cache=self.request("/operator/history?actor=Codex%20CLI")
         self.assertEqual((status,cache),(200,"no-store"))
         self.assertIn("Codex CLI",body)
-        self.assertIn(self.actor.identity,body)
+        self.assertNotIn(self.actor.identity,body)
         from html import escape
         event = next(row["event"] for row in rows if row["actor"]==self.actor.identity and row["outcome"]=="ok")
         self.assertIn(escape(event),body)
@@ -289,7 +347,7 @@ class ClientAttributionTests(unittest.TestCase):
         self.runtime.clients.revoke(OPERATOR,self.cid)
         body=self.request("/operator/history?actor=Renamed%20Client")[1]
         self.assertIn("Renamed Client (revoked)",body)
-        self.assertIn(self.actor.identity,body)
+        self.assertNotIn(self.actor.identity,body)
         self.assertTrue(any(row["actor"]==self.actor.identity for row in store.page({})[0]))
 
     def queue_file(self, raw):
@@ -309,7 +367,7 @@ class ClientAttributionTests(unittest.TestCase):
         status,page,_=self.request("/operator/approvals")
         self.assertEqual(status,200)
         self.assertIn("Codex CLI",page)
-        self.assertIn(self.actor.identity,page)
+        self.assertNotIn(self.actor.identity,page)
         self.assertIn("Show content",page)
         self.assertNotIn("content_base64",page)
         self.assertNotIn("secret-example",page)

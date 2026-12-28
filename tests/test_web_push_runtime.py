@@ -38,7 +38,7 @@ class RuntimeTests(unittest.TestCase):
         queue, actor = object(), object()
 
         class PushFixture:
-            def dispatch_pending(self, actual_queue, actual_actor, *, stopping):
+            def dispatch_pending(self, actual_queue, actual_actor, *, stopping, details):
                 self_check.assertIs(actual_queue, queue)
                 self_check.assertIs(actual_actor, actor)
                 if not stopping():
@@ -47,7 +47,7 @@ class RuntimeTests(unittest.TestCase):
                 return {"accepted": 0}
         self_check = self
         service = PushFixture()
-        pages = SimpleNamespace(queue=queue, actor=actor)
+        pages = SimpleNamespace(queue=queue, actor=actor, notification_details=lambda row, language: {})
         self.assertIsNone(bind_web_push(None, pages))
         self.assertIsNone(bind_web_push(service, None))
         worker = bind_web_push(service, pages, interval=.05)
@@ -87,13 +87,13 @@ class RuntimeTests(unittest.TestCase):
         calls = []
         ready = threading.Event()
         class PushFixture:
-            def dispatch_pending(self, queue, actor, *, stopping):
+            def dispatch_pending(self, queue, actor, *, stopping, details):
                 calls.append(time.monotonic())
                 ready.set()
                 if len(calls) == 1:
                     raise ValueError("private-endpoint-must-not-be-logged")
                 return {"accepted": 1}
-        worker = bind_web_push(PushFixture(), SimpleNamespace(queue=object(), actor=object()), interval=30)
+        worker = bind_web_push(PushFixture(), SimpleNamespace(queue=object(), actor=object(), notification_details=lambda row, language: {}), interval=30)
         from contextlib import redirect_stderr
         output = io.StringIO()
         with redirect_stderr(output):
@@ -172,7 +172,11 @@ class ActualApprovalRuntime(unittest.TestCase):
                 self.assertEqual(fixture.queue.status(CLIENT, job)["state"], "waiting")
                 payload = json.loads(http_ece.decrypt(sent[0][1]["data"], private_key=key,
                                                       auth_secret=auth, version="aes128gcm"))
-                self.assertEqual(payload, {"type": "approval_request", "language": "de", "job_id": job})
+                self.assertEqual(payload["type"], "approval_request")
+                self.assertEqual(payload["language"], "de")
+                self.assertEqual(payload["job_id"], job)
+                self.assertIn("action", payload)
+                self.assertIn("initiator", payload)
                 self.assertIn('id="approval-' + job + '"', pages.approvals("fixture-csrf", "de"))
                 # Same-process wake also preserves dedupe; approval stays untouched.
                 worker.notify_pending()

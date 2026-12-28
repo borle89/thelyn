@@ -39,17 +39,17 @@ Git and internet access are required to obtain the release source. Install curl 
 
 ### Verify the published release
 
-For [v1.0.3](https://github.com/borle89/thelyn/releases/tag/v1.0.3), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.0.3/VERIFY.md). Stop if any command fails.
+For [v1.1.0](https://github.com/borle89/thelyn/releases/tag/v1.1.0), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.1.0/VERIFY.md). Stop if any command fails.
 
 ```sh
 (
 set -e
-mkdir thelyn-release-1.0.3
-cd thelyn-release-1.0.3
+mkdir thelyn-release-1.1.0
+cd thelyn-release-1.1.0
 for asset in release-ed25519.pub.pem SHA256SUMS SHA256SUMS.sig \
   release-evidence.json core.spdx.json http.spdx.json VERIFY.md; do
   curl -fsSLo "$asset" \
-    "https://github.com/borle89/thelyn/releases/download/v1.0.3/$asset"
+    "https://github.com/borle89/thelyn/releases/download/v1.1.0/$asset"
 done
 test "$(openssl pkey -pubin -in release-ed25519.pub.pem -outform DER | sha256sum | cut -d' ' -f1)" = a7760e084001d7a5160c9dec46ce10fc8239ef367c4f5af8871a226f5aa59288
 openssl pkeyutl -verify -pubin -inkey release-ed25519.pub.pem \
@@ -67,12 +67,12 @@ On Linux amd64, use both matching verified images. They are public and downloade
 ```sh
 (
 set -e
-git clone --branch v1.0.3 --depth 1 https://github.com/borle89/thelyn.git
+git clone --branch v1.1.0 --depth 1 https://github.com/borle89/thelyn.git
 cd thelyn
-test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["source"]["commit"])')"
+test "$(git rev-parse HEAD)" = "$(python3 -c 'import json; print(json.load(open("../thelyn-release-1.1.0/release-evidence.json"))["source"]["commit"])')"
 
-CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["images"] if i["component"]=="core"))')"
-HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.0.3/release-evidence.json"))["images"] if i["component"]=="http"))')"
+CORE="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.1.0/release-evidence.json"))["images"] if i["component"]=="core"))')"
+HTTP="ghcr.io/borle89/thelyn@$(python3 -c 'import json; print(next(i["digest"] for i in json.load(open("../thelyn-release-1.1.0/release-evidence.json"))["images"] if i["component"]=="http"))')"
 sudo docker pull "$CORE"
 sudo docker pull "$HTTP"
 sudo python3 scripts/install_ce.py /opt/thelyn \
@@ -144,24 +144,35 @@ sudo docker compose config --quiet
 
 ## 3. Generate a one-time password and sign in
 
-The installer prints the selected Web URL, for example
-`http://192.168.1.10:18544/setup`, and the corresponding MCP URL on port
-18543. These are plain HTTP, not HTTPS. LAN HTTP exposes passwords and bearer
-tokens to the network. The browser session uses a Secure cookie, so sign-in
-on a non-loopback HTTP address will not work reliably. Use a trusted HTTPS reverse proxy for the Web UI, or use SSH from
-the browser device to the selected server address:
+The fresh installer selects `http` by default and prints a setup URL such as
+`http://192.168.1.10:18544/setup`. Normal browser sign-in works in this mode.
+**HTTP sends passwords and session data in cleartext**; use a trusted network
+or an SSH tunnel. The MCP URL printed on port 18543 is also plain HTTP.
+
+To use a trusted HTTPS reverse proxy for browser access, select it at install:
+
+```sh
+sudo python3 scripts/install_ce.py /opt/thelyn --address 127.0.0.1 --web-mode https
+```
+
+The Web backend remains HTTP on the selected address and port; configure your
+proxy to terminate TLS and forward all paths to that backend. Open `/setup` at
+the proxy's HTTPS address. The installer does not install or configure a proxy.
+For an existing test deployment, see [Web UI access modes](WEB-UI.md#web-ui-access-modes)
+for the mode change and a private Caddy example. Browser notifications require
+HTTPS on remote devices. The notification settings page also links directly to
+`/operator/web-push/https` for setup guidance.
+
+For an SSH tunnel in HTTP mode, substitute your selected address and port:
 
 ```sh
 ssh -N -L 18544:192.168.1.10:18544 USER@SERVER_IP
 ```
 
-Substitute the selected address and port, keep the tunnel open, and open
-[http://127.0.0.1:18544/setup](http://127.0.0.1:18544/setup). With
-`--address 127.0.0.1`, use `127.0.0.1` as the tunnel destination instead.
-A separate reverse proxy is an explicit choice for HTTPS or public access.
-The existing [HTTPS MCP deployment](HTTPS.md) covers the MCP endpoint, not
-the Web UI; see also [AI client setup](CE-AI-CLIENTS.md). Configure the MCP
-authority for the client-facing host as described there.
+Keep the tunnel open and visit [http://127.0.0.1:18544/setup](http://127.0.0.1:18544/setup).
+With `--address 127.0.0.1`, use `127.0.0.1` as the tunnel destination.
+The [HTTPS MCP deployment](HTTPS.md) covers MCP separately; see also
+[AI client setup](CE-AI-CLIENTS.md).
 
 Enter the initial password, choose your username (default **Admin**) and
 enter your new password twice. The initial password is consumed and the
@@ -207,7 +218,7 @@ or separate stdio process is required.
    separately configured target after adding it.
 
 The [operator guide](CE-USER-GUIDE.md) explains the remaining target types,
-such as SSH, APIs and optional Host Agent enrolment. The [Host Agent v0.2.0 release](https://github.com/borle89/thelyn/releases/tag/host-agent-v0.2.0) is independently versioned; follow the operator guide for gateway setup and enrolment.
+such as SSH, APIs and optional Host Agent enrolment. The [Host Agent v0.2.1 release](https://github.com/borle89/thelyn/releases/tag/host-agent-v0.2.1) is independently versioned; follow the operator guide for gateway setup and enrolment.
 
 ## InfraScan installation and enrolled profiles
 

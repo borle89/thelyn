@@ -50,7 +50,9 @@ def _endpoint(value):
 
 
 def _subject(value):
-    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
+    if value == "" or value is None:
+        return None
+    if not isinstance(value, str) or any(c.isspace() for c in value):
         raise ValueError("Set the Web Push contact URI")
     if value.startswith("mailto:") and "@" in value[7:]:
         return value
@@ -85,10 +87,17 @@ def _keypair():
     return _encode(private), _encode(public)
 
 
+def _decode_private(value):
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
 def _send_webpush(subscription, payload, private_key, subject, ttl, *, session=None):
     """Standards library transport; never include URL, key or response body in errors."""
     import requests
-    from pywebpush import WebPushException, webpush
+    from pywebpush import WebPushException, WebPusher
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
     class NoRedirectSession(requests.Session):
         def post(self, url, **kwargs):
@@ -99,9 +108,21 @@ def _send_webpush(subscription, payload, private_key, subject, ttl, *, session=N
     session = session or NoRedirectSession()
     try:
         try:
-            response = webpush(subscription_info=subscription, data=json.dumps(payload, separators=(",", ":")),
-                               vapid_private_key=private_key, vapid_claims={"sub": subject},
-                               ttl=ttl, timeout=10, content_encoding="aes128gcm", requests_session=session)
+            url = urlsplit(subscription["endpoint"])
+            audience = f"{url.scheme}://{url.netloc}"
+            claims = {"aud": audience, "exp": int(time.time()) + 12 * 60 * 60}
+            if subject:
+                claims["sub"] = subject
+            encode_json = lambda value: _encode(json.dumps(value, separators=(",", ":")).encode())
+            signed = encode_json({"typ": "JWT", "alg": "ES256"}) + "." + encode_json(claims)
+            key = serialization.load_der_private_key(_decode_private(private_key), password=None)
+            r, s = decode_dss_signature(key.sign(signed.encode(), ec.ECDSA(hashes.SHA256())))
+            token = signed + "." + _encode(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+            public = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            headers = {"Authorization": f"vapid t={token}, k={_encode(public)}"}
+            response = WebPusher(subscription, requests_session=session).send(
+                data=json.dumps(payload, separators=(",", ":")), headers=headers,
+                ttl=ttl, timeout=10, content_encoding="aes128gcm")
             return response.status_code
         except WebPushException as exc:
             return exc.response.status_code if exc.response is not None else None
@@ -169,6 +190,11 @@ class WebPush:
                        (identifier, json.dumps(value, separators=(",", ":")), language))
         return {"subscribed": True}
 
+    def subscribed(self, endpoint):
+        identifier = self._id(_endpoint(endpoint))
+        with self._db() as db:
+            return {"subscribed": db.execute("SELECT 1 FROM subscriptions WHERE id=?", (identifier,)).fetchone() is not None}
+
     def unsubscribe(self, endpoint):
         identifier = self._id(_endpoint(endpoint))
         with self._db() as db:
@@ -186,7 +212,7 @@ class WebPush:
                 (identifier, job_id, expiry, now + 30, now))
             return cursor.rowcount == 1
 
-    def dispatch_pending(self, queue, operator, *, stopping=lambda: False):
+    def dispatch_pending(self, queue, operator, *, stopping=lambda: False, details=None):
         """Trusted caller supplies the existing SemanticApprovalQueue + operator Actor.
 
         Send only waiting, unexpired jobs. The adapter never decides or claims a job. We
@@ -219,6 +245,8 @@ class WebPush:
                     continue
                 value = json.loads(subscription)
                 payload = {"type": "approval_request", "language": language, "job_id": job}
+                if details is not None:
+                    payload.update(details(row, language))
                 try:
                     status = self.sender(value, payload, self._private, self.subject, ttl)
                 except (OSError, ValueError):

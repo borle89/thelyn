@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
   const subscription = {
     endpoint,
     toJSON() { return {endpoint, keys: {auth:'fixture', p256dh:'fixture'}}; },
-    async unsubscribe() { unsubscribes++; current = null; }
+    async unsubscribe() { unsubscribes++; current = null; return true; }
   };
   const button = name => ({disabled: true, addEventListener(type, cb) { handlers[name+type] = cb; }});
   const enable = button('enable'), disable = button('disable'), status = {};
@@ -32,13 +32,15 @@ const assert = require('node:assert/strict');
       permissions++; return grant ? 'granted' : 'denied';
     }},
     atob,
-    async fetch(url, opts) { requests.push([url, JSON.parse(opts.body)]); return {ok:true}; }
+    async fetch(url, opts) { const data = JSON.parse(opts.body); requests.push([url, data]); return {ok:true, async json() { return {subscribed: data.action === 'subscribe'}; }}; }
   };
   vm.runInNewContext(script, context);
   assert.equal(permissions, 0); assert.equal(subscriptions, 0); assert.equal(requests.length, 0);
-  assert.equal(enable.disabled, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(enable.disabled, false); assert.equal(disable.disabled, true); assert.equal(status.textContent, 'disabled');
   await handlers.enableclick();
   assert.equal(permissions, 1); assert.equal(subscriptions, 1); assert.equal(status.textContent, 'enabled');
+  assert.equal(enable.disabled, true); assert.equal(disable.disabled, false);
   assert.equal(requests[0][0], '/operator/web-push');
   assert.equal(requests[0][1].action, 'subscribe');
   assert.equal(requests[0][1].csrf, 'fixture-csrf');
@@ -48,6 +50,7 @@ const assert = require('node:assert/strict');
   assert.equal(requests[1][1].action, 'unsubscribe');
   assert.equal(requests[1][1].endpoint, endpoint);
   assert.equal(status.textContent, 'disabled');
+  assert.equal(enable.disabled, false); assert.equal(disable.disabled, true);
   grant = false;
   await handlers.enableclick();
   assert.equal(permissions, 2); assert.equal(subscriptions, 1); assert.equal(requests.length, 2);

@@ -124,9 +124,10 @@ def webhook_cycle(store, route, fmt, inbox_identity, since, stop, read):
     signature = {"inbox": inbox_identity, "format": fmt}
     after = (previous.get("after", 0) if inbox_identity is not None and
              isinstance(previous, dict) and previous.get("signature") == signature else 0)
+    gap = bool(previous.get("retention_gap")) if isinstance(previous, dict) and previous.get("signature") == signature else False
     if type(after) is not int or after < 0:
         after = 0
-    checkpoint = {"signature": signature, "after": after}
+    checkpoint = {"signature": signature, "after": after, "retention_gap": gap}
     inserted = 0
     state = "available"
     try:
@@ -135,6 +136,7 @@ def webhook_cycle(store, route, fmt, inbox_identity, since, stop, read):
             if fmt != "-":
                 params["source_format"] = fmt
             page = read({"operation": "monitoring.events", "parameters": params})
+            gap = gap or page.get("cursor_expired") is True
             inserted += _save(store, history.external(page), since)
             next_after = page.get("next_after")
             if next_after is not None and (type(next_after) is not int or next_after <= after):
@@ -145,7 +147,7 @@ def webhook_cycle(store, route, fmt, inbox_identity, since, stop, read):
             # the last receipt was unrecognized. Keep the last proven cursor;
             # re-reading such a tail is harmless and does not lose a receipt.
             after = next_after if next_after is not None else max([after, *recognized])
-            checkpoint = {"signature": signature, "after": after}
+            checkpoint = {"signature": signature, "after": after, "retention_gap": gap}
             store.set_progress(source, checkpoint, "collecting")
             if next_after is None:
                 break
@@ -153,6 +155,8 @@ def webhook_cycle(store, route, fmt, inbox_identity, since, stop, read):
             state = "paused"
         elif inbox_identity is None:
             state = "available; inbox identity unconfirmed"
+        if gap:
+            state += "; receipts expired before collection"
         store.set_progress(source, checkpoint, state, success=not stop.is_set())
     except (OSError, ValueError, KeyError, TypeError):
         state = "incomplete or unavailable"

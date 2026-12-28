@@ -3,18 +3,25 @@
 Ordinary sessions live in memory and bind to the running MCP service.
 Only opt-in remembered sessions persist, as digests, in the private operator DB.
 """
+import re
 from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
 
 from .web_bootstrap import WebBootstrapError
-from .web_oidc import SESSION_SECONDS, cookie, cookie_value
+from .web_oidc import SESSION_SECONDS, cookie_value
 
 LOCAL_COOKIE = "__Host-commander_local"
+HTTP_LOCAL_COOKIE = "commander_local_http"
+HTTP_PREFIX = "http."
 IDLE_SECONDS = 3600
 
 class LocalSessions:
-    def __init__(self, clock=monotonic, *, store=None, generation=None):
+    def __init__(self, clock=monotonic, *, store=None, generation=None, mode="https"):
+        if mode not in {"http", "https"}:
+            raise ValueError("invalid web access mode")
+        self.mode = mode
+        self.cookie_name = HTTP_LOCAL_COOKIE if mode == "http" else LOCAL_COOKIE
         self.clock = clock
         self.lock = Lock()
         self.sessions = {}
@@ -33,7 +40,7 @@ class LocalSessions:
 
     def begin(self, username, remember=False):
         now = self.clock()
-        token = token_urlsafe(32)
+        token = (HTTP_PREFIX if self.mode == "http" else "") + token_urlsafe(32)
         if remember and self.store is not None:
             self.store.remember_session(token, username, SESSION_SECONDS)
         else:
@@ -41,12 +48,27 @@ class LocalSessions:
             with self.lock:
                 self.sessions = {key: value for key, value in self.sessions.items() if value[1] > now}
                 self.sessions[token] = (username, now + (SESSION_SECONDS if remember else IDLE_SECONDS), remember, generation)
-        if remember:
-            return cookie(LOCAL_COOKIE, token, SESSION_SECONDS)
-        return f"{LOCAL_COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax"
+        return self._cookie(token, SESSION_SECONDS if remember else None)
+
+    def _cookie(self, token, lifetime=None):
+        age = f"; Max-Age={lifetime}" if lifetime is not None else ""
+        secure = "; Secure" if self.mode == "https" else ""
+        return f"{self.cookie_name}={token}; Path=/{age}{secure}; HttpOnly; SameSite=Lax"
+
+    def _token(self, headers):
+        token = cookie_value(headers, self.cookie_name)
+        if not token:
+            return None
+        if self.mode == "http":
+            if not token.startswith(HTTP_PREFIX):
+                return None
+            value = token[len(HTTP_PREFIX):]
+        else:
+            value = token
+        return token if re.fullmatch(r"[A-Za-z0-9_-]+", value) else None
 
     def username(self, headers, *, touch=True):
-        token = cookie_value(headers, LOCAL_COOKIE)
+        token = self._token(headers)
         if not token:
             return None
         now = self.clock()
@@ -75,9 +97,9 @@ class LocalSessions:
             return name
 
     def logout(self, headers):
-        token = cookie_value(headers, LOCAL_COOKIE)
+        token = self._token(headers)
         with self.lock:
             self.sessions.pop(token, None)
         if token and self.store is not None:
             self.store.forget_session(token)
-        return cookie(LOCAL_COOKIE, "", 0)
+        return self._cookie("", 0)

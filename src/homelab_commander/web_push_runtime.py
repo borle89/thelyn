@@ -11,7 +11,8 @@ import threading
 
 
 class PushDispatchWorker:
-    def __init__(self, push_service, queue, operator, *, interval=10.0):
+    def __init__(self, push_service, queue, operator, *, interval=10.0, details=None):
+        self.details = details
         self.push_service = push_service
         self.queue = queue
         self.operator = operator
@@ -56,7 +57,7 @@ class PushDispatchWorker:
             self._wake.clear()
             try:
                 self.last_result = self.push_service.dispatch_pending(
-                    self.queue, self.operator, stopping=self._stop.is_set)
+                    self.queue, self.operator, details=self.details, stopping=self._stop.is_set)
                 failed = False
             except Exception:
                 # A failed optional notification pass must not exit the Web UI
@@ -87,7 +88,7 @@ def bind_web_push(push_service, policy_pages, *, interval=10.0):
     """
     if push_service is None or policy_pages is None:
         return None
-    return PushDispatchWorker(push_service, policy_pages.queue, policy_pages.actor, interval=interval)
+    return PushDispatchWorker(push_service, policy_pages.queue, policy_pages.actor, interval=interval, details=policy_pages.notification_details)
 
 
 class PushHTTPServer(ThreadingHTTPServer):

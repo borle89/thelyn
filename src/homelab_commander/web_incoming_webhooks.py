@@ -5,6 +5,8 @@ import hashlib
 from html import escape
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import tempfile
 from threading import Lock
@@ -45,15 +47,20 @@ class IncomingWebhookEditor:
                 raise ValueError
             return values[0]
 
-        action, name, revision = (one(key) for key in ("action", "name", "revision"))
-        if not webhooks._ROUTE.fullmatch(name):
+        action, revision = (one(key) for key in ("action", "revision"))
+        name = one("name") if action != "retention" else ""
+        if action != "retention" and not webhooks._ROUTE.fullmatch(name):
             raise ValueError
         with self.lock:
             config = self.config()
             routes = config["routes"]
             if revision != self.revision(config):
                 raise ConfigConflict
-            if action == "delete":
+            if action == "retention":
+                if set(form) != {"csrf", "action", "revision", "retention_days"}:
+                    raise ValueError
+                config["retention_days"] = int(one("retention_days"))
+            elif action == "delete":
                 if set(form) != {"csrf", "action", "name", "revision"} or name not in routes:
                     raise ValueError
                 del routes[name]
@@ -170,6 +177,19 @@ def render(editor, csrf, translate, *, saved=False, addresses=("", ""), copy_scr
 
     content = (f'<p>{t("Incoming events are read-only information, not commands. Configure the sender with the receiver path and existing protected credentials.", "Eingehende Ereignisse sind lesende Informationen, keine Befehle. Den Absender mit Empfängerpfad und geschützten Zugangsdaten einrichten.")}</p>'
                f'<p>{t("Changing a template can reinterpret older receipts; use a new route for a different provider. Removing a route retains its stored receipts.", "Eine andere Vorlage kann ältere Zustellungen anders interpretieren; für einen anderen Anbieter eine neue Route anlegen. Beim Entfernen bleiben gespeicherte Zustellungen erhalten.")}</p>')
+    try:
+        with closing(webhooks.Inbox(Path(config["inbox"]))._connect(read_only=True)) as db:
+            row = db.execute("SELECT last_success FROM retention_status WHERE id=1").fetchone()
+            last = row[0] if row else None
+    except (OSError, sqlite3.Error, webhooks.WebhookError):
+        last = None
+    content += (f'<section><h2>{t("Monitoring retention", "Monitoring-Aufbewahrung")}</h2>'
+                f'<p>{t("Expired monitoring receipts are removed hourly. History and audit records have separate policies.", "Abgelaufene Monitoring-Zustellungen werden stündlich entfernt. Für Verlauf und Audit gelten eigene Regeln.")}</p>'
+                f'<p>{t("Last successful cleanup", "Letzte erfolgreiche Bereinigung")}: {e(last or t("not yet available", "noch nicht verfügbar"))}</p>'
+                f'<form method="post" action="{PATH}"><input type="hidden" name="csrf" value="{e(csrf)}">'
+                f'<input type="hidden" name="revision" value="{rev}"><input type="hidden" name="action" value="retention">'
+                f'<label>{t("Retention days", "Aufbewahrungstage")} <input type="number" name="retention_days" min="1" max="36500" required value="{e(config.get("retention_days", 30))}"></label>'
+                f'<button type="submit">{t("Save", "Speichern")}</button></form></section>')
     if not config["routes"]:
         content += f'<p>{t("No incoming routes configured yet.", "Noch keine eingehenden Routen konfiguriert.")}</p>'
     content += f'<p><a href="/operator/ai-clients#endpoint-settings">{t("Configure local/public addresses", "Lokale/öffentliche Adressen konfigurieren")}</a></p>'

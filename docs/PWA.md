@@ -16,13 +16,17 @@ No pages, credentials, data or operator actions are cached or replayed.
 
 ## Optional browser notifications
 
-The optional Web Push image adds the standard `pywebpush` encryption/VAPID
-library (see [upstream](https://github.com/web-push-libs/pywebpush)).
-Build `packaging/web-ui/Dockerfile.web-push` from the existing chosen Web UI
-image and use `compose.web-push.yaml` alongside the existing Web UI composition.
-Configure a dedicated writable state directory and a VAPID contact URI
-(`mailto:` or HTTPS). Ordinary installations without these settings behave
-exactly as before; no notification permission prompt is shown.
+The standard Commander image includes `pywebpush` and the standard Web UI
+composition stores the automatically generated VAPID key and subscriptions in
+its persistent `commander-state` volume. An optional `COMMANDER_WEB_PUSH_SUBJECT`
+may be a `mailto:` or HTTPS contact URI; it is not required. No notification
+permission is requested until the operator explicitly enables it. The optional
+Web Push overlay remains available for an independently managed state directory.
+
+For remote browsers, use a trusted HTTPS reverse proxy. The notification card
+links directly to the Web UI HTTPS setup page, including a private Caddy local CA
+example, Android trust and renewal guidance. Keep the existing loopback binding
+and restrict the proxy to your private network unless public access is intended.
 
 The same existing signed-in operator opens Settings → Browser notifications and
 chooses Enable notifications. The browser asks for its own standard permission
@@ -49,8 +53,8 @@ push_runtime = bind_web_push(push_service, policy_pages)
 # Pass push_service=push_service, push_runtime=push_runtime to make_server(...)
 ```
 
-The optional worker starts and stops with the Web UI HTTP server (only when
-explicitly injected). It reads the same queue with the existing controller's
+The standard Web UI startup binds the worker when the operator, push state, and
+policy runtime are configured; it starts and stops with the Web UI HTTP server. It reads the same queue with the existing controller's
 trusted operator actor every ten seconds; this catches jobs parked by the MCP
 process and jobs present after restart. A same-process caller may also invoke
 `push_runtime.notify_pending()` immediately after durable parking, without doing
@@ -59,25 +63,23 @@ and cannot extend the operator's idle session. It uses the actual
 `SemanticApprovalQueue.waiting(operator)` contract, accepts only waiting
 unexpired requests, never creates/claims/approves/replays a request, and records
 only delivery receipts. The approved-operation continuation worker remains
-completely separate. No runtime starts unless both existing components are supplied.
-Production activation still requires the unified trusted startup/identity/queue
-binding; this adapter is not a parallel queue or policy activation.
+completely separate. No worker starts unless both existing components are supplied. The standard
+startup binds the shared policy queue and operator; this adapter is not a
+parallel queue or policy activation.
 
-The only delivered fields are `type: approval_request`, browser language and the
-queue-generated 32-character hexadecimal job ID. No target, arguments, operator
-identity or credentials go into notification text. The library encrypts the
-payload and signs the VAPID header. Time-to-live is limited to five minutes and
-never extends the approval expiry. Per-subscription/job receipts prevent normal
-repeated sends; transient or unknown responses may retry after 60 seconds with
-the same job notification tag. An expired endpoint (404/410) is removed. A push
-service acceptance is not proof of device delivery. A decision made before a
-pending notification arrives is handled by the normal current approval state.
+Notifications include the verified integration label where available, localized
+action, target, and a conservative command preview that redacts arguments. They
+contain no approval credentials. The library encrypts the payload. The TTL is at
+most five minutes and never extends approval expiry. Receipts reduce repeat
+sends; expired endpoints are removed. Push acceptance is not device delivery.
 
-Clicking the notification opens the same-origin, authenticated
-`/operator/approvals#approval-<job_id>` card anchor, falling back
-to the center for malformed or older payloads. Arbitrary URLs, titles, body text
-and credentials are never used. No approval action is performed by a notification.
-The ordinary Pocket ID / local operator flow is unchanged.
+Where a browser exposes notification actions, Approve and Deny use the existing
+authenticated operator session, CSRF check, approval decision and queue. The
+standard HTTPS continuation worker checks approved jobs every second; execution
+also depends on the original client remaining eligible. Replayed or expired jobs
+are rejected by the same queue. If a button cannot make the decision, or the
+notification itself is opened, the browser goes to the exact approval card and
+through normal login when needed. No approval credential is in the notification.
 
 ## Acceptance
 
@@ -91,5 +93,4 @@ encrypted payload generation/decryption without a real subscription or send.
 The actual semantic queue can also be exercised in an isolated combined test.
 The injected HTTP server lifecycle and real MCP-parked queue can be exercised
 together with a fake push endpoint; the same approval card anchor is checked.
-Real Android HTTPS install, standard browser subscription, external push delivery
-and unified startup activation remain to be accepted on a test instance.
+An isolated Android HTTPS test instance received real push notifications, and Approve and Deny were verified end to end against disposable containers. Browser and operating-system support for notification buttons can vary; the exact approval card remains the fallback.

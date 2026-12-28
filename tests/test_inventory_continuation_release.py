@@ -11,6 +11,41 @@ from homelab_commander.release_check import fetch_releases
 
 
 class InventoryContinuationTests(TestCase):
+    def test_agent_profile_pages_preserve_valid_rows_when_one_is_malformed(self):
+        env = {"HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET": "/synthetic.sock"}
+        observed = "2026-12-27T00:00:00Z"
+        profiles = [
+            {"agent_id": "host-a", "profile_status": "observed", "observed_at": observed},
+            {"agent_id": "host-b", "profile_status": "observed", "observed_at": observed},
+        ]
+
+        def collect(malformed):
+            requests = []
+            def gateway(_service, request, *, environ):
+                self.assertEqual(environ, env)
+                requests.append(request)
+                if request.get("cursor"):
+                    return {"items": [profiles[1]], "truncated": False}
+                return {"items": [profiles[0]] + ([None] if malformed else []),
+                        "truncated": True, "next_cursor": "host-a"}
+
+            def read(request):
+                return infrascan.snapshot(env, **request["parameters"])
+
+            with patch("homelab_commander.host_client._gateway_call", side_effect=gateway):
+                result = infrascan.collect_inventory(read)
+            self.assertEqual([request.get("cursor") for request in requests], [None, "host-a"])
+            return next(source for source in result["sources"] if source["source"] == "host-agent.profiles")
+
+        for malformed in (False, True):
+            with self.subTest(malformed=malformed):
+                source = collect(malformed)
+                self.assertEqual(source["status"], "partial" if malformed else "complete")
+                self.assertFalse(source["truncated"])
+                self.assertEqual(source["target"], "enrolled")
+                self.assertEqual([item["native_id"] for item in source["items"]], ["host-a", "host-b"])
+                self.assertEqual([item["observed_at"] for item in source["items"]], [observed, observed])
+
     def collect(self, targets, records, *, trace):
         env = {infrascan.DOCKER_TARGETS_ENV: "/fixture"}
         def read(request):

@@ -2,7 +2,7 @@ FROM python:3.12-slim AS build
 WORKDIR /build
 COPY pyproject.toml LICENSE ./
 COPY src/ ./src/
-RUN python -m pip wheel --wheel-dir /wheel '.[agent-link]'
+RUN python -m pip wheel --wheel-dir /wheel '.[agent-link,web-push]'
 
 FROM python:3.12-slim
 RUN apt-get update \

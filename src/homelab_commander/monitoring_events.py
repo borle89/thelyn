@@ -25,6 +25,8 @@ def events(route, source_format=None, after=0, limit=25, since=None, until=None,
     mapping = template.get("mapping") if template else None
     try:
         with closing(Inbox(settings.inbox)._connect(read_only=True)) as db:
+            db.execute("BEGIN")
+            gap = Inbox.gap(db, route, after)
             rows = db.execute("SELECT id,seq,received_at,body FROM events WHERE route=? AND seq>? ORDER BY seq LIMIT ?",
                               (route, after, limit + 1)).fetchall()
     except (OSError, sqlite3.Error):
@@ -52,7 +54,8 @@ def events(route, source_format=None, after=0, limit=25, since=None, until=None,
         output.extend({**evt, "receipt_id": row["id"], "sequence": row["seq"]}
                       for evt in decoded if (not check_id or evt["check_id"] == check_id)
                       and (not state or evt["state"] == state))
-    return {"route": route, "source_format": source_format, "events": output, "unrecognized_receipts": skipped,
+    return {**gap, "last_scanned": rows[min(len(rows), limit) - 1]["seq"] if rows else after,
+            "route": route, "source_format": source_format, "events": output, "unrecognized_receipts": skipped,
             "truncated_alerts": truncated_alerts, "unrecognized_items": unrecognized_items,
             "next_after": rows[limit - 1]["seq"] if len(rows) > limit else None}
 

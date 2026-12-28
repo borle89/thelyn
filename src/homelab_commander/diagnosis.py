@@ -16,8 +16,10 @@ from . import triage_results, diagnosis_dns
 
 def _report(target, service, checks, sample, *, system="compose"):
     failure = next((check for check in checks if check["status"] == "failing"), None)
-    if failure and failure["check"] == "service":
+    if failure and failure["check"] == "service" and system == "compose":
         next_step = "Confirm whether the observed stopped or non-running replicas are intended."
+    elif failure and failure["check"] == "service" and system == "linux_service":
+        next_step = "Confirm whether the reported systemd unit state is intended, then review its available journal evidence."
     elif failure:
         next_step = {
             "health": "Review the reported health status. No cause has been established.",

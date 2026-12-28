@@ -17,20 +17,9 @@ def e(value):
 
 
 def actor_display(names, translate):
-    """Use the shared current AI-client labels; retain the archived identity."""
-    def display(identity):
-        if identity == "ce-operator:1":
-            return translate("Operator","Betreiber")
-        if not isinstance(identity,str) or not identity.startswith("ai:"):
-            return identity
-        if names is None:
-            return translate("Client name unavailable","Clientname nicht verfügbar")
-        metadata=names.get(identity)
-        if metadata is None:
-            return translate("Unknown client","Unbekannter Client")
-        current, active = metadata
-        return current if active else current + translate(" (revoked)"," (widerrufen)")
-    return display
+    """Build a presentation-only actor label function for triage."""
+    from .actor_display import actor_label
+    return lambda identity: actor_label(identity, names.get if names is not None else None, translate)
 
 
 def render_result(result, translate, *, actor_label=None):

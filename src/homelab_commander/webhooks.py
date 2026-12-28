@@ -15,6 +15,7 @@ import re
 import sqlite3
 import stat
 import time
+import threading
 from uuid import uuid4
 
 from .credentials import resolve_token
@@ -54,6 +55,7 @@ class Route:
 class Settings:
     inbox: Path
     routes: dict[str, Route]
+    retention_days: int = 30
 
 
 def load_settings(environ=None, *, allow_empty=False) -> Settings:
@@ -63,9 +65,12 @@ def load_settings(environ=None, *, allow_empty=False) -> Settings:
         raise WebhookError("Webhook configuration unavailable")
     try:
         raw = json.loads(_private_file(Path(file), None))
-        if (not isinstance(raw, dict) or set(raw) != {"inbox", "routes"}
+        if (not isinstance(raw, dict) or (not {"inbox", "routes"} <= set(raw) or set(raw) - {"inbox", "routes", "retention_days"})
                 or not isinstance(raw["inbox"], str) or not Path(raw["inbox"]).is_absolute()
                 or not isinstance(raw["routes"], dict) or (not allow_empty and not raw["routes"])):
+            raise ValueError
+        retention_days = raw.get("retention_days", 30)
+        if type(retention_days) is not int or not 1 <= retention_days <= 36500:
             raise ValueError
         routes = {}
         for name, options in raw["routes"].items():
@@ -96,7 +101,7 @@ def load_settings(environ=None, *, allow_empty=False) -> Settings:
             from .monitoring_templates import validate_monitoring_config
             monitoring = validate_monitoring_config(options.get("monitoring"))
             routes[name] = Route(max_body, kind, ref, signature_header, delivery_header, monitoring)
-        return Settings(Path(raw["inbox"]), routes)
+        return Settings(Path(raw["inbox"]), routes, retention_days)
     except (OSError, ValueError, UnicodeError, ProxmoxError, RecursionError):
         raise WebhookError("Invalid webhook configuration") from None
 
@@ -136,6 +141,32 @@ class Inbox:
                     PRIMARY KEY(route, seq), UNIQUE(route, delivery)
                 )
             """)
+            db.execute("CREATE TABLE IF NOT EXISTS retention_status (id INTEGER PRIMARY KEY CHECK(id=1), last_success TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS event_retention (route TEXT PRIMARY KEY, high_seq INTEGER NOT NULL, expired_through INTEGER NOT NULL DEFAULT 0)")
+            db.execute("INSERT INTO event_retention(route, high_seq) SELECT route, MAX(seq) FROM events WHERE 1 GROUP BY route ON CONFLICT(route) DO UPDATE SET high_seq=MAX(high_seq, excluded.high_seq)")
+
+    def prune(self, settings, *, now=None):
+        """Delete expired monitoring receipts and record lost cursors atomically."""
+        now = now or datetime.now(timezone.utc)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for route, config in settings.routes.items():
+                if not config.monitoring:
+                    continue
+                params = (route, now.isoformat(), settings.retention_days)
+                high = db.execute("SELECT MAX(seq) FROM events WHERE route=? AND julianday(received_at) < julianday(?) - ?", params).fetchone()[0]
+                if high is not None:
+                    db.execute("INSERT INTO event_retention(route, high_seq, expired_through) VALUES(?,?,?) ON CONFLICT(route) DO UPDATE SET high_seq=MAX(high_seq, excluded.high_seq), expired_through=MAX(expired_through, excluded.expired_through)", (route, high, high))
+                    db.execute("DELETE FROM events WHERE route=? AND julianday(received_at) < julianday(?) - ?", params)
+            db.execute("INSERT INTO retention_status VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET last_success=excluded.last_success", (now.isoformat(),))
+
+    @staticmethod
+    def gap(db, route, after):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_retention'").fetchone():
+            return {"cursor_expired": False, "expired_through": 0}
+        row = db.execute("SELECT expired_through FROM event_retention WHERE route=?", (route,)).fetchone()
+        high = row[0] if row else 0
+        return {"cursor_expired": after < high, "expired_through": high}
 
     def _connect(self, *, read_only=False):
         _check_path(self.path)
@@ -161,7 +192,8 @@ class Inbox:
                     if not hmac.compare_digest(prior["digest"], digest):
                         raise DeliveryConflict("Delivery identifier already used")
                     return self._receipt(prior), True
-            seq = db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events WHERE route=?", (route,)).fetchone()[0]
+            seq = db.execute("SELECT MAX(COALESCE((SELECT high_seq FROM event_retention WHERE route=?), 0), COALESCE((SELECT MAX(seq) FROM events WHERE route=?), 0)) + 1", (route, route)).fetchone()[0]
+            db.execute("INSERT INTO event_retention(route, high_seq) VALUES(?,?) ON CONFLICT(route) DO UPDATE SET high_seq=excluded.high_seq", (route, seq))
             event = {"id": uuid4().hex, "route": route, "seq": seq,
                      "received_at": datetime.now(timezone.utc).isoformat(), "bytes": len(body)}
             db.execute("INSERT INTO events(route, seq, id, received_at, bytes, digest, delivery, body) "
@@ -177,10 +209,30 @@ class Inbox:
 
     def list(self, route: str, after: int, limit: int):
         with closing(self._connect(read_only=True)) as db:
+            db.execute("BEGIN")
+            gap = self.gap(db, route, after)
             rows = db.execute("SELECT id, route, seq, received_at, bytes FROM events WHERE route=? AND seq>? "
                               "ORDER BY seq LIMIT ?", (route, after, limit + 1)).fetchall()
-        return {"events": [self._receipt(row) for row in rows[:limit]],
+        return {**gap, "last_scanned": rows[min(len(rows), limit) - 1]["seq"] if rows else after,
+                "events": [self._receipt(row) for row in rows[:limit]],
                 "next_after": rows[limit - 1]["seq"] if len(rows) > limit else None}
+
+
+def _retention_worker(inbox, settings, reload_settings, stop):
+    while not stop.is_set():
+        try:
+            current = reload_settings() if reload_settings else settings
+            if current.inbox == settings.inbox:
+                inbox.prune(current)
+        except (OSError, sqlite3.Error, ValueError, WebhookError):
+            pass  # Retry on the next interval; receipts remain available.
+        stop.wait(3600)
+
+
+def _start_retention(inbox, settings, reload_settings):
+    stop = threading.Event()
+    threading.Thread(target=_retention_worker, args=(inbox, settings, reload_settings, stop), daemon=True).start()
+    return stop
 
 
 class Receiver(HTTPServer):
@@ -195,6 +247,11 @@ class Receiver(HTTPServer):
         self.inbox.initialize()
         self.resolve = resolve
         super().__init__(address, Handler)
+        self._retention_stop = _start_retention(self.inbox, settings, reload_settings)
+
+    def server_close(self):
+        self._retention_stop.set()
+        super().server_close()
 
     def get_request(self):
         sock, address = super().get_request()
@@ -300,6 +357,7 @@ def embedded_receiver(settings: Settings, authority: str, *, resolve=resolve_tok
 
     inbox = Inbox(settings.inbox)
     inbox.initialize()
+    _start_retention(inbox, settings, reload_settings)
 
     async def receive_webhook(scope, receive, send):
         request = Request(scope, receive)

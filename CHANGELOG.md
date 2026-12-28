@@ -2,6 +2,16 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.1.0 — 2026-12-28
+
+- Browser notifications: optional Web Push contact URI, explicit enabled/disabled status, direct Approve and Deny actions on supporting browsers, and a fallback link to the exact approval card.
+- Choose HTTP or HTTPS Web access at installation. Direct HTTP sign-in works on a trusted LAN; HTTPS enables browser push and has an in-app setup guide.
+- Named AI integrations appear in approvals, audit and History without exposing raw actor identifiers in normal display; clearer copyable MCP configuration and client-specific setup guidance.
+- Monitoring event retention is configurable (30 days by default); expired receipt gaps remain visible to History.
+- More resilient inventory and diagnostics when individual connected devices fail; improved host-agent onboarding, API protocol examples and mobile setup.
+- Consistent original Thelyn brand arrows for collapsible sections.
+- Host Agent binaries remain independently versioned at v0.2.1.
+
 ## 1.0.3 — 2026-12-28
 
 - Fix Host Agent installation and repair downloads from GitHub Releases by following HTTPS redirects while retaining exact SHA-256 verification. HTTP redirects remain prohibited.

@@ -110,8 +110,10 @@ def private_file(path, content):
 
 
 def prepare(root, state, project, core_image, http_image, web_port, mcp_port,
-            docker_socket=None, *, address="127.0.0.1", source=SOURCE):
+            docker_socket=None, *, address="127.0.0.1", web_mode="http", source=SOURCE):
     """Populate only a new deployment directory, retaining the existing overlay contracts."""
+    if web_mode not in ("http", "https"):
+        raise ValueError("Web access mode must be http or https")
     root.mkdir(mode=0o755)
     root.chmod(0o755)
     for name in ("config", "web-state", "api-targets"):
@@ -141,6 +143,7 @@ def prepare(root, state, project, core_image, http_image, web_port, mcp_port,
         "COMMANDER_WEB_UI_ENV_FILE": root / "web.env",
         "COMMANDER_WEB_UI_STATE_DIR": root / "web-state",
         "COMMANDER_WEB_UI_TARGET_PROFILES_DIR": root / "api-targets",
+        "COMMANDER_WEB_ACCESS_MODE": web_mode,
         "COMMANDER_WEB_UI_PUBLISH_PORT": web_port,
         "COMMANDER_WEB_UI_PUBLISH_IP": address,
         "COMMANDER_HTTP_PUBLISH_IP": address,
@@ -310,7 +313,7 @@ def probe_mcp(opener, mcp_port, token, *, address="127.0.0.1"):
         raise ValueError("MCP core query failed")
 
 
-def verify_services(root, web_port, mcp_port, *, address="127.0.0.1", timeout=60):
+def verify_services(root, web_port, mcp_port, *, address="127.0.0.1", web_mode="http", timeout=60):
     # The generated credential stays in its local protected file and memory.
     # Neither a proxy nor an HTTP redirect may receive it.
     token = (root / "http-credential").read_text(encoding="ascii").strip()
@@ -325,6 +328,7 @@ def verify_services(root, web_port, mcp_port, *, address="127.0.0.1", timeout=60
             # Verify actual Web-to-Core socket as well as both listening services.
             proof = compose(root, "exec", "-T", "web-ui", "python", "-c",
                             "import os; from homelab_commander.web_core_reads import actions; "
+                            f"assert os.environ.get('HOMELAB_COMMANDER_WEB_ACCESS_MODE') == {web_mode!r}; "
                             "assert isinstance(actions(os.environ)[0]()['operations'], list)",
                             capture=True, check=False)
             if proof.returncode == 0:
@@ -341,6 +345,8 @@ def main(argv=None):
     parser.add_argument("--project", default="thelyn", help="Unique Docker Compose project name")
     parser.add_argument("--address", help="LAN IPv4 address to bind both services (or 127.0.0.1 for loopback)")
     parser.add_argument("--web-port", type=port, default=18544)
+    parser.add_argument("--web-mode", choices=("http", "https"), default="http",
+                        help="Browser access mode (default: http; https requires a TLS reverse proxy)")
     parser.add_argument("--mcp-port", type=port, default=18543)
     parser.add_argument("--local-docker", action="store_true", help="Connect this Docker Engine as the first target")
     parser.add_argument("--docker-socket", type=Path, default=Path("/var/run/docker.sock"))
@@ -372,8 +378,10 @@ def main(argv=None):
         tag = version + "-" + secrets.token_hex(5)
         core = args.core_image or f"thelyn-local/core:{tag}"
         http = args.http_image or f"thelyn-local/http:{tag}"
-        prepare(root, state, args.project, core, http, args.web_port, args.mcp_port, socket, address=address)
+        prepare(root, state, args.project, core, http, args.web_port, args.mcp_port, socket, address=address, web_mode=args.web_mode)
         config = json.loads(compose(root, "config", "--format", "json", capture=True).stdout)
+        if config.get("services", {}).get("web-ui", {}).get("environment", {}).get("HOMELAB_COMMANDER_WEB_ACCESS_MODE") != args.web_mode:
+            raise ValueError("Compose Web access mode does not match the selected mode")
         check_new_project(args.project, config)
         manifest = ownership(root, config, args.project)
         if args.core_image is None:
@@ -384,10 +392,15 @@ def main(argv=None):
         capture_inventory(root)
         provision(root, state, manifest, automatic=not args.manual_uninstall_worker)
         start_services(root)
-        verify_services(root, args.web_port, args.mcp_port, address=address)
+        verify_services(root, args.web_port, args.mcp_port, address=address, web_mode=args.web_mode)
         bootstrap(root)
-        print(f"Web listener: http://{address}:{args.web_port}/setup")
-        print("For browser sign-in use HTTPS or an SSH tunnel to localhost; LAN HTTP is not secure.")
+        print(f"Web access mode: {args.web_mode}")
+        if args.web_mode == "http":
+            print(f"Web setup: http://{address}:{args.web_port}/setup")
+            print("Warning: HTTP sends passwords and session data in cleartext; use a trusted network or SSH tunnel.")
+        else:
+            print(f"Web backend: http://{address}:{args.web_port} (configure your HTTPS reverse proxy)")
+            print("Open /setup through the trusted HTTPS proxy; see docs/QUICKSTART.md.")
         print(f"MCP: http://{address}:{args.mcp_port}/mcp. Deployment directory: {root}")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

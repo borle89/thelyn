@@ -510,3 +510,51 @@ class OutboundLinuxDiagnosisTests(unittest.TestCase):
         tcp.assert_not_called()
         self.assertEqual(rows["reachability"]["status"], "failing")
         self.assertEqual(rows["service"]["status"], "not_available")
+
+class LinuxServiceReportEvidenceTests(unittest.TestCase):
+    def report(self, state, *, log_error=False, outbound=False):
+        from homelab_commander import host_client
+        from homelab_commander.diagnosis import _report
+        from homelab_commander.diagnosis_targets import linux
+
+        logs = host_client.HostClientError("fixture failure") if log_error else {"logs": "one\ntwo"}
+        with (patch.object(host_client, "health", return_value={}),
+              patch.object(host_client, "service_status", return_value=state),
+              patch.object(host_client, "host_logs", side_effect=logs if log_error else None,
+                           return_value=logs)):
+            checks = linux("fixture", {}, unit="demo.service", managed={"fixture": {}},
+                           outbound_agent=outbound)
+        return _report("fixture", "demo.service", checks, None, system="linux_service")
+
+    def test_inactive_unit_has_systemd_follow_up_and_structured_evidence(self):
+        report = self.report({"LoadState": "loaded", "ActiveState": "inactive", "SubState": "dead"})
+        self.assertEqual(report["first_failure"]["ActiveState"], "inactive")
+        self.assertEqual(report["first_failure"]["SubState"], "dead")
+        self.assertIn("systemd unit", report["next_step"])
+        self.assertNotIn("replicas", report["next_step"])
+
+    def test_active_unit_and_unavailable_journal_preserve_positive_evidence(self):
+        report = self.report({"ActiveState": "active"}, log_error=True)
+        checks = {row["check"]: row for row in report["checks"]}
+        self.assertEqual(checks["service"]["status"], "works")
+        self.assertEqual(checks["service"]["ActiveState"], "active")
+        self.assertEqual(checks["logs"]["status"], "unknown")
+        self.assertIsNone(report["first_failure"])
+        self.assertIn("not application health", checks["service"]["evidence"])
+
+    def test_outbound_and_compose_follow_up_remain_compatible(self):
+        from homelab_commander.diagnosis import _report
+        report = self.report({"ActiveState": "failed"}, outbound=True)
+        self.assertEqual(report["first_failure"]["ActiveState"], "failed")
+        self.assertIn("systemd unit", report["next_step"])
+        compose = _report("fixture", "web", [{"check": "service", "status": "failing",
+                            "checked": True, "evidence": "one stopped"}], None)
+        self.assertIn("replicas", compose["next_step"])
+
+    def test_systemd_fields_survive_history_projection(self):
+        from homelab_commander.triage_results import _archive
+        report = self.report({"LoadState": "loaded", "ActiveState": "inactive", "SubState": "dead"})
+        archived = _archive(report)
+        self.assertEqual(archived["first_failure"]["LoadState"], "loaded")
+        self.assertEqual(archived["first_failure"]["SubState"], "dead")
+        self.assertEqual(archived["next_step"], report["next_step"])

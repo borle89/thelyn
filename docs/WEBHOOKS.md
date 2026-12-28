@@ -101,3 +101,30 @@ authentifizierte Routen liegt die Credential-Zuordnung unter
 müssen über denselben lesenden Mount erreichbar sein. Das Overlay öffnet
 keinen Host-Port. Ingress und TLS können am vorhandenen Proxy eingerichtet
 werden; für einen rein lokalen Test ist kein Proxy erforderlich.
+
+### Monitoring receipt retention
+
+The incoming webhook configuration accepts a top-level `retention_days` integer
+(default 30). Operators can change it on the incoming webhooks page, which also
+shows the most recent successful cleanup. The receiver checks at startup and
+hourly and deletes receipts older than the configured duration for routes with
+a monitoring template. Receipts exactly at the boundary remain until a later
+cleanup. Other incoming routes, history records, and audit records have their
+own lifecycle. Removing a route or its monitoring template stops retention for
+that route's existing receipts.
+
+Sequence numbers are durable per route and are never reused after cleanup.
+Both `webhook-in.list_events` and `monitoring.events` return `cursor_expired`
+and `expired_through`: if the former is true, at least one receipt after the
+requested cursor was deleted, through the indicated sequence. Consumers should
+record the gap, process the available page, and persist `last_scanned` even on
+the final page; when no further receipts remain, they may advance past a
+reported gap to `expired_through`. This also applies to filtered or
+unrecognized receipts. An expired delivery identifier is no longer available
+for duplicate detection. Cleanup status can be stale if the receiver is stopped
+or cleanup fails; the receiver retries on the next interval.
+
+History reports expired receipts as a source coverage warning. Its periodic
+collector retains that warning in its checkpoint for the same inbox and route;
+it cannot determine whether missing receipts were collected by another run.
+Receipt cleanup does not delete already projected History events.

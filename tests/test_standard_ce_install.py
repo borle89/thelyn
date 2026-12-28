@@ -18,8 +18,10 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 
-def configuration(project):
-    return {"name": project, "services": dict.fromkeys(installer.SERVICES, {}),
+def configuration(project, mode="http"):
+    services = {name: {} for name in installer.SERVICES}
+    services["web-ui"] = {"environment": {"HOMELAB_COMMANDER_WEB_ACCESS_MODE": mode}}
+    return {"name": project, "services": services,
             "volumes": {"commander-state": {"name": project + "_commander-state"},
                         "history-state": {"name": project + "_history-state"}},
             "networks": {"default": {"name": project + "_default"}}}
@@ -31,10 +33,10 @@ class InstallTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "install"
 
-    def prepare(self, path=None, *, address="127.0.0.1"):
+    def prepare(self, path=None, *, address="127.0.0.1", web_mode="http"):
         with patch.object(installer.os, "chown"):
             installer.prepare(self.root, self.root.with_name("uninstall"), "fixture-ce",
-                              "local/core:fixture", "local/http:fixture", 28544, 28543, path, address=address)
+                              "local/core:fixture", "local/http:fixture", 28544, 28543, path, address=address, web_mode=web_mode)
 
     def test_prepare_private_files_and_ownership(self):
         self.prepare()
@@ -44,6 +46,7 @@ class InstallTest(unittest.TestCase):
         credential = (self.root / "http-credential").read_text().strip()
         self.assertGreaterEqual(len(credential), 32)
         self.assertNotIn(credential, (self.root / ".env").read_text())
+        self.assertIn("COMMANDER_WEB_ACCESS_MODE='http'", (self.root / ".env").read_text())
         self.assertTrue((self.root / "stack/compose.standard-ce.yaml").is_file())
         self.assertFalse((self.root / "stack/compose.local-docker.yaml").exists())
         data = configuration("fixture-ce")
@@ -55,6 +58,28 @@ class InstallTest(unittest.TestCase):
         self.assertIn({"name": "fixture-ce_commander-state", "kind": "data"}, value["volumes"])
         self.assertTrue(all(Path(entry["path"]).is_relative_to(self.root) for entry in value["files"]))
         self.assertNotIn(str(SOURCE), json.dumps(value))
+
+    def test_explicit_https_is_persisted_and_invalid_mode_rejected(self):
+        self.prepare(web_mode="https")
+        self.assertIn("COMMANDER_WEB_ACCESS_MODE='https'", (self.root / ".env").read_text())
+        with self.assertRaises(ValueError):
+            installer.prepare(self.root.with_name("invalid"), self.root.with_name("state"),
+                              "fixture", "core", "http", 1, 2, web_mode="invalid")
+        self.assertFalse(self.root.with_name("invalid").exists())
+
+    def test_compose_legacy_fallback_and_explicit_modes(self):
+        if not shutil.which("docker") or subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+            self.skipTest("Compose plugin unavailable")
+        self.prepare(web_mode="https")
+        dotenv = self.root / ".env"
+        original = dotenv.read_text()
+        for setting, expected in (("https", "https"), ("http", "http"), (None, "https")):
+            lines = [line for line in original.splitlines(keepends=True) if not line.startswith("COMMANDER_WEB_ACCESS_MODE=")]
+            if setting is not None:
+                lines.append(installer.env_line("COMMANDER_WEB_ACCESS_MODE", setting))
+            dotenv.write_text("".join(lines))
+            config = json.loads(installer.compose(self.root, "config", "--format", "json", capture=True).stdout)
+            self.assertEqual(config["services"]["web-ui"]["environment"]["HOMELAB_COMMANDER_WEB_ACCESS_MODE"], expected)
 
     def test_existing_directory_refused_without_mutation(self):
         self.root.mkdir()
@@ -106,6 +131,36 @@ class InstallTest(unittest.TestCase):
         self.assertIn("COMMANDER_HTTP_AUTHORITY='192.168.1.25:18543'", (self.root / ".env").read_text())
         self.assertEqual(sum(args[:2] == ["docker", "build"] for args in commands), 2)
 
+    def test_https_selection_and_mismatch_before_start(self):
+        def run(args, **kwargs):
+            args = list(map(str, args))
+            output = json.dumps(configuration("fixture-ce", "https")) if "config" in args else ""
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        with patch.object(installer.os, "geteuid", return_value=0), patch.object(installer.os, "chown"), \
+                patch.object(installer, "run", side_effect=run), patch.object(installer, "capture_inventory"), \
+                patch.object(installer, "verify_services") as verify, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(installer.main([str(self.root), "--project", "fixture-ce", "--address", "127.0.0.1",
+                                             "--web-mode", "https", "--core-image", "core:verified",
+                                             "--http-image", "http:verified"]), 0)
+        self.assertIn("COMMANDER_WEB_ACCESS_MODE='https'", (self.root / ".env").read_text())
+        self.assertEqual(verify.call_args.kwargs["web_mode"], "https")
+        self.assertIn("configure your HTTPS reverse proxy", output.getvalue())
+        self.assertNotIn("Web setup: http://", output.getvalue())
+
+        other = self.root.with_name("mismatch")
+        def mismatch(args, **kwargs):
+            args = list(map(str, args))
+            output = json.dumps(configuration("fixture-ce", "http")) if "config" in args else ""
+            return subprocess.CompletedProcess(args, 0, output, "")
+        with patch.object(installer.os, "geteuid", return_value=0), patch.object(installer.os, "chown"), \
+                patch.object(installer, "run", side_effect=mismatch), patch.object(installer, "start_services") as start, \
+                redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(installer.main([str(other), "--project", "fixture-ce", "--address", "127.0.0.1",
+                                             "--web-mode", "https"]), 1)
+        start.assert_not_called()
+        self.assertIn("does not match", error.getvalue())
+
     def test_detect_lan_and_reject_ambiguous_or_public_addresses(self):
         def output(value):
             return subprocess.CompletedProcess([], 0, json.dumps(value), "")
@@ -133,6 +188,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(str(services[service]["ports"][0]["published"]), port)
             self.assertEqual(services[service]["environment"]["HOMELAB_COMMANDER_POLICY_STATE_DIR"], "/var/lib/commander/policy")
             self.assertTrue(any(v["source"] == "commander-state" for v in services[service]["volumes"]))
+        self.assertEqual(services["web-ui"]["environment"]["HOMELAB_COMMANDER_WEB_ACCESS_MODE"], "http")
         self.assertEqual(services["mcp"]["environment"]["COMMANDER_HTTP_AUTHORITY"], "192.168.5.7:28543")
         self.assertEqual(services["web-ui"]["environment"]["HOMELAB_COMMANDER_AI_LOCAL_MCP_URL"], "http://192.168.5.7:28543/mcp")
 

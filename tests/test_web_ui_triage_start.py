@@ -164,7 +164,7 @@ class ManualTriageWebTests(unittest.TestCase):
         self.assertIn("Codex CLI (widerrufen)",displayed)
         self.assertIn(actor,displayed)
         self.assertEqual(archived["actor"],actor)
-        self.assertEqual(names("ai:unknown"),"Unbekannter Client")
+        self.assertEqual(names("ai:unknown"),"Nicht zugeordnete Verbindung")
 
         self.assertIn("Journal",english.replace("journal","Journal"))
 

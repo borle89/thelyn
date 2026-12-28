@@ -21,6 +21,17 @@ POLYGONS = (
 )
 CIRCLES = (("accent",(100,449),27),("accent",(900,449),27))
 
+# Original arrow polygons from the approved shortbow, not redrawn chevrons.
+# Normalize each to its own bounding box for a proportion-preserving UI mask.
+def fold_geometry(expanded):
+    role, points = POLYGONS[1 if expanded else 4]
+    xs, ys = zip(*points)
+    x0, y0 = min(xs), min(ys)
+    width, height = max(xs) - x0, max(ys) - y0
+    polygon = ", ".join(f"{(x-x0)/width*100:.6g}% {(y-y0)/height*100:.6g}%" for x, y in points)
+    return f"polygon({polygon})", f"{width} / {height}"
+
+
 
 def mark_paths(*, standalone=False, dark=False):
     colors={"ink":DARK_INK if dark else LIGHT_INK,"accent":DARK_ACCENT if dark else LIGHT_ACCENT}

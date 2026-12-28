@@ -8,21 +8,37 @@ const assert = require('node:assert/strict');
   const origin = 'https://thelyn.invalid';
   const events = {};
   const notifications = [], urls = [], focused = [];
-  let online = false;
+  let online = false, tokenOK = false, decisionStatus = 200;
+  const decisions = [];
+  let skippedWaiting = 0, claimed = 0;
   const getEvent = (request) => ({request, respondWith(promise) { this.promise = promise; }});
   const self = {
     location: {origin},
     addEventListener(type, cb) { events[type] = cb; },
+    async skipWaiting() { skippedWaiting++; },
     registration: {async showNotification(title, options) { notifications.push({title, options}); }},
     clients: {
+      async claim() { claimed++; },
       async matchAll() { return [{url: 'https://foreign.invalid/', navigate() { throw Error('foreign client'); }}]; },
       async openWindow(url) { urls.push(url); }
     }
   };
   vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {
     self, URL, Response,
-    fetch: async () => { if (!online) throw Error('offline'); return new Response('fresh', {status: 200}); },
+    fetch: async (url, opts) => {
+      if (!online) throw Error('offline');
+      if (url === '/operator/web-push/decision-token') return tokenOK
+        ? new Response(JSON.stringify({csrf:'csrf-fixture'}), {status:200}) : new Response('', {status:401});
+      if (url === '/operator/approvals' && opts?.method === 'POST') {
+        decisions.push(Object.fromEntries(opts.body)); return new Response('', {status:decisionStatus});
+      }
+      return new Response('fresh', {status: 200});
+    }, URLSearchParams,
   });
+  for (const [type, count] of [['install', () => skippedWaiting], ['activate', () => claimed]]) {
+    const lifecycle = {waitUntil(promise) { this.promise = promise; }};
+    events[type](lifecycle); await lifecycle.promise; assert.equal(count(), 1);
+  }
   const start = () => getEvent({url: origin + '/', method: 'GET', mode: 'navigate'});
   const request = start(); events.fetch(request);
   const offline = await request.promise;
@@ -47,8 +63,8 @@ const assert = require('node:assert/strict');
                        url: 'https://foreign.invalid/'});
   events.push(notice); await notice.promise;
   assert.equal(notifications.length, 1);
-  assert.equal(notifications[0].title, 'Thelyn');
-  assert.match(notifications[0].options.body, /Freigabe/);
+  assert.equal(notifications[0].title, 'Unbekannter Client');
+  assert.match(notifications[0].options.body, /Ziel/);
   assert.doesNotMatch(JSON.stringify(notifications), /secret-placeholder|foreign.invalid/);
   let closed = false;
   const click = {
@@ -71,21 +87,37 @@ const assert = require('node:assert/strict');
   assert.equal(notifications[1].options.tag, 'thelyn-approval-' + job);
   click.notification.data = notifications[1].options.data;
   events.notificationclick(click); await click.promise;
-  assert.equal(urls.at(-1), origin + '/operator/approvals#approval-' + job);
+  assert.equal(urls.at(-1), origin + '/pwa/approval-return#approval-' + job);
+  assert.equal(notifications[1].options.actions.length, 2);
+  tokenOK = true; click.action = 'approve';
+  events.notificationclick(click); await click.promise;
+  assert.deepEqual(decisions[0], {csrf:'csrf-fixture', command:'decide', job_id:job, decision:'approve'});
+  click.action = 'deny'; events.notificationclick(click); await click.promise;
+  assert.equal(decisions[1].decision, 'deny');
+  decisionStatus = 409; events.notificationclick(click); await click.promise;
+  assert.equal(urls.at(-1), origin + '/pwa/approval-return#approval-' + job);
+  decisionStatus = 401; events.notificationclick(click); await click.promise;
+  assert.equal(urls.at(-1), origin + '/pwa/approval-return#approval-' + job);
+  tokenOK = false; events.notificationclick(click); await click.promise;
+  assert.equal(urls.at(-1), origin + '/pwa/approval-return#approval-' + job);
+  click.action = '';
   click.notification.data = {type: 'approval_request', job_id: 'https://foreign.invalid/'};
   events.notificationclick(click); await click.promise;
   assert.equal(urls.at(-1), origin + '/operator/approvals');
 
   const installEvents = {}, buttonEvents = {}, registrations = [];
+  let updates = 0;
   const button = {hidden: true, addEventListener: (type, cb) => { buttonEvents[type] = cb; }};
   const context = {
     window: {isSecureContext: true, addEventListener: (type, cb) => { installEvents[type] = cb; }},
-    navigator: {serviceWorker: {async register(path, opts) { registrations.push([path, opts.scope]); }}},
+    navigator: {serviceWorker: {async register(path, opts) { registrations.push([path, opts.scope, opts.updateViaCache]); return {async update() { updates++; }}; }}},
     document: {getElementById: () => button},
   };
   const script = fs.readFileSync(process.argv[3], 'utf8');
   vm.runInNewContext(script, context);
-  assert.deepEqual(registrations, [['/service-worker.js', '/']]);
+  await Promise.resolve();
+  assert.deepEqual(registrations, [['/service-worker.js', '/', 'none']]);
+  assert.equal(updates, 1);
   let prompted = 0, prevent = false;
   installEvents.beforeinstallprompt({preventDefault() { prevent = true; }, async prompt() { prompted++; }});
   assert.equal(prevent, true); assert.equal(button.hidden, false); assert.equal(prompted, 0);

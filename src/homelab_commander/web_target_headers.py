@@ -511,11 +511,11 @@ def _protocol_picker(translate, selected="rest"):
 
 def _protocol_examples(translate):
     return (
-        f'<details><summary>{translate("Operation examples", "Beispiele für Aufrufe")}</summary>'
-        '<p>REST</p><pre>{"status":{"method":"GET","path":"/health"}}</pre>'
-        '<p>SOAP 1.1</p><pre>{"status":{"mode":"read","namespace":"urn:example",'
+        f'<details open><summary>{translate("Operation examples", "Beispiele für Aufrufe")}</summary>'
+        '<p>REST</p><pre data-operation-example="rest">{"status":{"method":"GET","path":"/health"}}</pre>'
+        '<p>SOAP 1.1</p><pre data-operation-example="soap">{"status":{"mode":"read","namespace":"urn:example",'
         '"operation":"GetStatus","action":"urn:example#GetStatus"}}</pre>'
-        '<p>WebSocket</p><pre>{"status":{"mode":"read","message":{"type":"get_states","id":1}}}</pre>'
+        '<p>WebSocket</p><pre data-operation-example="websocket">{"status":{"mode":"read","message":{"type":"get_states","id":1}}}</pre>'
         f'<p>{translate("For Home Assistant, use its WebSocket URL and Home Assistant authentication.", "Für Home Assistant die WebSocket-URL und Home-Assistant-Anmeldung nutzen.")}</p></details>')
 
 
@@ -543,8 +543,10 @@ def _create_forms(editor, csrf, translate, *, kinds=None, path='/operator/header
         if kind == "rest":
             auth += '<option value="token">Token</option><option value="home_assistant">Home Assistant (WebSocket)</option>'
             protocol = _protocol_picker(translate)
-            resources = (f'<p><label>{translate("API operations (JSON)", "API-Aufrufe (JSON)")} <textarea name="resources" required rows="5">'
-                         '{"status":{"method":"GET","path":"/health"}}</textarea></label></p>' + _protocol_examples(translate))
+            resources = (f'<p>{translate("The initial operations are a REST example. Select a protocol and use its sample, then adapt it to your service.", "Die vorbelegten Aufrufe sind ein REST-Beispiel. Ein Protokoll und dessen Beispiel wählen und dieses an den Dienst anpassen.")}</p>'
+                         f'<p><label>{translate("API operations (JSON)", "API-Aufrufe (JSON)")} <textarea name="resources" required rows="5">'
+                         '{"status":{"method":"GET","path":"/health"}}</textarea></label></p>'
+                         f'<button type="button" hidden data-use-operation-example>{translate("Replace operations with selected sample", "Aufrufe durch gewähltes Beispiel ersetzen")}</button>' + _protocol_examples(translate))
         forms.append(f'<section><h2>{translate(*_LABEL[kind])}{translate(" setup", " hinzufügen")}</h2>'
                      f'<form method="post" action="{path}">'
                      f'<input type="hidden" name="csrf" value="{escape(csrf)}">'

@@ -33,6 +33,8 @@ class ApprovalDisplayTest(unittest.TestCase):
         self.park(actor, {"argv": ["systemctl", "restart", "secret-argument"], "other": "fixture-secret"})
         body = self.pages.approvals("csrf", "en")
         self.assertIn("Kitchen assistant", body)
+        self.assertNotIn(actor.identity, body)
+        self.assertNotIn("Client identity", body)
         self.assertIn("Command: <code>systemctl restart [redacted]</code>", body)
         self.assertNotIn("secret-argument", body)
         self.assertNotIn("fixture-secret", body)
@@ -40,17 +42,48 @@ class ApprovalDisplayTest(unittest.TestCase):
         self.assertIn("Waiting for decision", body)
         self.assertIn("data-approval-refresh", body)
 
+    def test_notification_resolves_identity_and_redacts_arguments(self):
+        client, _ = self.registry.create_token(OP, "Kitchen assistant")
+        actor = Actor("ai:" + client, Role.EXTERNAL)
+        self.park(actor, {"argv": ["systemctl", "restart", "secret-argument"]})
+        row = self.queue.waiting(OP)[0]
+        details = self.pages.notification_details(row, "en")
+        self.assertEqual(details["initiator"], "Kitchen assistant")
+        self.assertEqual(details["target"], "host:lab")
+        self.assertEqual(details["command"], "systemctl restart [redacted]")
+        self.assertNotIn("secret-argument", str(details))
+        self.assertNotIn(actor.identity, str(details))
+
     def test_legacy_oidc_mapping_and_unknown(self):
         identity = SimpleNamespace(claims={"iss": "https://issuer.example"}, client_id="client", subject="subject")
         actor = external_actor(identity)
         self.park(actor, {"shell": "docker restart private"})
         body = self.pages.approvals("csrf", "de")
-        self.assertIn("Unbenannter OIDC-Client", body)
-        self.assertIn("<details><summary>Client-Identit", body)
+        self.assertIn("Nicht zugeordnete Verbindung", body)
+        self.assertNotIn("<details><summary>Client-Identit", body)
+        # Legacy naming still needs an opaque value in its hidden form, never visible text.
+        self.assertIn('name="identity" value="' + actor.identity + '"', body)
+        self.assertNotIn(">" + actor.identity + "<", body)
         self.registry.register_oidc(OP, "Mapped client", issuer=identity.claims["iss"], oauth_client="client", subject="subject")
-        self.assertIn("Mapped client", self.pages.approvals("csrf", "en"))
+        mapped = self.pages.approvals("csrf", "en")
+        self.assertIn("Mapped client", mapped)
+        self.assertNotIn(actor.identity, mapped)
         wrong = external_actor(SimpleNamespace(claims=identity.claims, client_id="client", subject="other"))
         self.assertIsNone(self.registry.identity_metadata(OP, wrong.identity))
+
+    def test_display_mapping_keeps_legacy_authorization(self):
+        from homelab_commander.web_ai_clients import AiClientPages
+        identity = SimpleNamespace(claims={"iss": "https://issuer.example"}, client_id="client", subject="subject")
+        actor = external_actor(identity)
+        self.park(actor, {"shell": "true"})
+        self.assertTrue(self.registry.legacy_oidc_allowed(actor))
+        self.assertIn("Unidentified connection", self.pages.approvals("csrf", "en"))
+        AiClientPages(self.registry, OP).apply({"command": "label-legacy", "identity": actor.identity, "label": "Chat app"})
+        self.assertTrue(self.registry.legacy_oidc_allowed(actor))
+        self.assertIsNone(self.registry.resolve_oidc(identity))
+        self.assertIn("Chat app", self.pages.approvals("csrf", "de"))
+        self.assertEqual(self.pages.notification_details(self.queue.waiting(OP)[0], "de")["initiator"], "Chat app")
+        self.assertIn("Chat app", AiClientPages(self.registry, OP).page("csrf", "de"))
 
     def test_actual_status_and_no_replay(self):
         actor = Actor("ai:" + self.registry.create_token(OP, "Named")[0], Role.EXTERNAL)

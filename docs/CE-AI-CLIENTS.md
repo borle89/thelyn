@@ -40,6 +40,29 @@ revocation, and the original legacy-bearer approval flow. The distinct
 signed-token OAuth tests use a synthetic issuer/identity. They do not prove
 actual Claude/Codex service interoperability or any provider billing mode.
 
+## Choose and verify an address
+
+In **MCP settings**, the local and optional public URLs are setup metadata:
+enter the address of the existing endpoint as seen from the client, including
+its actual port and `/mcp`. Saving an address does not configure a listener,
+DNS, TLS, a proxy, or network access and does not check reachability. A CLI
+on the same machine may use a reachable local address; another machine needs
+an address reachable from that machine. Cloud-hosted ChatGPT or Claude
+connectors need an address reachable from their service, with appropriate TLS.
+A loopback address always refers to the machine making the connection.
+
+For clients using named bearer authentication, create a separate Thelyn
+token and keep it in the client's supported private credential mechanism.
+For the existing external OAuth validation path, configure and verify the
+issuer/client/subject mapping instead. First check the client reports
+its configured MCP connection, then initialize and list the six tools, and
+finally request read-only operation discovery. An enabled configuration, a
+stored URL, or an HTTP authentication challenge alone does not establish a
+working connection. If connection fails, check the exact URL and reachability,
+TLS trust, and Thelyn token separately from the client's account sign-in.
+A provider subscription or API billing arrangement is governed by that
+provider and does not authenticate the client to Thelyn.
+
 ## Claude web and mobile without an Anthropic API key
 
 For a personal Claude account, use the built-in custom remote MCP
@@ -168,7 +191,7 @@ No automatic expiry limit or unrelated policy requirement is introduced.
 
 The authenticated Web AI-clients page uses the existing operator session. It uses the existing CSRF validation;
 creation/rotation response shows token once (no-store), following GET
-shows only metadata. CLI clients use the HTTPS MCP endpoint with an Authorization: Bearer token header. Remote mapping requires the precise issuer,
+shows only metadata. CLI clients use the HTTPS MCP endpoint with an Authorization: Bearer token header. The client-specific setup and interoperability acceptance for a particular installed client are separate operator checks. Remote mapping requires the precise issuer,
 configured OAuth client and verified subject; signature, scopes,
 resource audience and expiry are still checked by the existing verifier.
 The operator explicitly registers that mapping; an unverified claim or
@@ -187,7 +210,7 @@ explicit migration mode an unmapped/revoked OAuth identity is denied
 instead of falling back to a legacy identity; register the intended
 existing OAuth clients before selecting the mode. Legacy shared bearer
 remains the explicit compatibility path, never promoted to a human
-operator. Deployment-specific migration of legacy credentials and identity routing must be completed before selecting the registered-client runtime for an existing installation.
+operator. Deployment-specific migration of legacy credentials and identity routing must be completed before selecting the registered-client runtime for an existing installation. This strict migration mode is distinct from the standard startup compatibility path described above.
 
 Static-token clients use identity-bound stateless HTTP proxy children,
 not shared legacy sessions. The Core child checks active registry

@@ -223,7 +223,9 @@ def linux(target, endpoints, unit=None, kind=None, vmid=None, *, managed, outbou
                 state = host_client.service_status(target, unit)
                 active = state["ActiveState"]
                 checks.append(observation("service", "works" if active == "active" else "failing",
-                                          f"systemd reported ActiveState={active}."))
+                                          f"systemd reported ActiveState={active}; this is not application health.",
+                                          **{key: state[key] for key in ("LoadState", "ActiveState", "SubState")
+                                             if key in state}))
             except host_client.HostClientError:
                 checks.append(observation("service", "unknown", "The selected systemd state was not confirmed."))
         try:

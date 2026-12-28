@@ -11,6 +11,10 @@ from urllib.parse import urlencode
 from homelab_commander.fritz_provider import ENV as FRITZ_CONFIG, fritz_operations
 from homelab_commander.web_target_headers import TargetHeaderEditor
 from homelab_commander.web_ui import OperatorAuth, make_server
+if __package__:
+    from .test_web_ui_api_samples_browser import Examples
+else:
+    from test_web_ui_api_samples_browser import Examples
 
 
 class WebTargetCreationTest(unittest.TestCase):
@@ -46,6 +50,10 @@ class WebTargetCreationTest(unittest.TestCase):
                     self.assertIn(b"REST setup", landing)
                     self.assertIn(b'name="viewport"', landing)
                     self.assertIn(b'placeholder="X-API-KEY"', landing)
+                    self.assertIn(b'Replace operations with selected sample', landing)
+                    self.assertIn(b'data-use-operation-example', landing)
+                    self.assertIn(b'src="/navigation.js"', landing)
+                    self.assertIn(b'<details open><summary>Operation examples', landing)
                     form = {"intent":"create", "kind":"rest", "target":"stirling-rest",
                             "url":"https://pdf.invalid", "auth":"api_key", "credential_ref":"stirling",
                             "resources":json.dumps({"health":{"method":"GET","path":"/api/v1/info/health"}}),
@@ -60,6 +68,21 @@ class WebTargetCreationTest(unittest.TestCase):
                     self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["credential_ref"], "stirling")
                     self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["api_key_header"], "X-Tenant-Key")
                     self.assertEqual(request("POST", form)[0], 409)
+                    parser = Examples()
+                    parser.feed(landing.decode())
+                    examples = {"rest": "https://rest.invalid", "soap": "https://soap.invalid",
+                                "websocket": "ws://socket.invalid"}
+                    for protocol, url in examples.items():
+                        operations = json.loads(parser.examples[protocol])
+                        candidate = dict(form, target=protocol, url=url, protocol=protocol,
+                                         auth="none", credential_ref="", api_key_header="")
+                        if protocol != "rest":
+                            # The prefilled REST operation does not match these protocols.
+                            self.assertEqual(request("POST", candidate)[0], 400)
+                            self.assertNotIn(protocol, json.loads(rest.read_text()))
+                        candidate["resources"] = json.dumps(operations)
+                        self.assertEqual(request("POST", candidate)[0], 303)
+                        self.assertEqual(json.loads(rest.read_text())[protocol]["resources"], operations)
                     mcp_form = {k:v for k,v in form.items() if k != "resources"}
                     self.assertEqual(request("POST", dict(mcp_form, kind="mcp", target="pdf",
                                                         url="https://pdf.invalid/mcp", api_key_header=""))[0], 303)

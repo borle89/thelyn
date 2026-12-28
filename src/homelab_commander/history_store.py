@@ -334,10 +334,12 @@ def collect(store, *, audit_path=None, agents=(), routes=(), read=None, retentio
     for route, source_format in routes:
         try:
             params = {"route": route, "limit": 100, "since": since.isoformat()}
+            gap = False
             if source_format != "-":
                 params["source_format"] = source_format
             while True:
                 page = read({"operation": "monitoring.events", "parameters": dict(params)})
+                gap = gap or page.get("cursor_expired") is True
                 save(history.external(page))
                 after = page.get("next_after")
                 if after is None:
@@ -345,7 +347,7 @@ def collect(store, *, audit_path=None, agents=(), routes=(), read=None, retentio
                 if type(after) is not int or after <= params.get("after", 0):
                     raise ValueError("Invalid source page cursor")
                 params["after"] = after
-            result["sources"]["webhook:" + route] = "available"
+            result["sources"]["webhook:" + route] = "available; receipts expired" if gap else "available"
         except (OSError, ValueError, KeyError, TypeError):
             result["sources"]["webhook:" + route] = "incomplete or unavailable"
     result.update(store.maintain(retention, now=now))

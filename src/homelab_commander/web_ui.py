@@ -191,11 +191,11 @@ class OperatorAuth:
 
 class BootstrapOperatorAuth:
     """Browser-only operator credential; the MCP bearer is not read or rotated."""
-    def __init__(self, bootstrap):
+    def __init__(self, bootstrap, *, access_mode="https"):
         self.bootstrap = bootstrap
         self.setup_csrf = token_urlsafe(32)
         self.csrf = token_urlsafe(32)
-        self.sessions = LocalSessions(store=bootstrap)
+        self.sessions = LocalSessions(store=bootstrap, mode=access_mode)
 
     def valid(self, values):
         if len(values) != 1 or len(values[0]) > 4096:
@@ -254,17 +254,9 @@ def _audit_rows(path, *, approvals=False):
 
 
 def _actor_markup(identity, identities=None):
-    if not identity or not identity.startswith("ai:") or identities is None:
-        return escape(identity or "–")
-    metadata = identities.get(identity)
-    if metadata:
-        label, active = metadata
-        suffix = "" if active else " (" + _t("revoked", "widerrufen") + ")"
-    else:
-        label, suffix = _t("Unknown client", "Unbekannter Client"), ""
-    return (f'<span>{escape(label + suffix)}</span> '
-            f'<details><summary>{_t("Client identity", "Client-Identität")}</summary>'
-            f'<code>{escape(identity)}</code></details>')
+    from .actor_display import actor_label
+    label = actor_label(identity, identities.get if identities is not None else None, _t)
+    return escape(label)
 
 
 def _operator_page(path, audit_path, *, issue=False, identities=None):
@@ -496,19 +488,22 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 for name, fmt in routes_to_read:
                     try:
                         params = {"route": name, "limit": 100}
+                        gap = False
                         if fmt != "-":
                             params["source_format"] = fmt
                         # Walk only bounded receipt pages. The persistent worker
                         # remains the path for longer collected history.
                         for _ in range(10):
                             page = read(dict(operation="monitoring.events", parameters=params))
+                            gap = gap or page.get("cursor_expired") is True
                             rows.extend(history.external(page))
                             after = page.get("next_after")
                             if after is None:
                                 break
                             params["after"] = after
                         statuses.append("External events: " + name + " " +
-                                        ("partial (bounded receipt pages)" if after is not None else "available"))
+                                        ("partial (bounded receipt pages)" if after is not None else "available") +
+                                        ("; receipts expired" if gap else ""))
                     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
                         statuses.append("External events: " + name + " unavailable (legacy routes require format)")
             if not routes_to_read or "monitoring.events" not in routes:
@@ -518,12 +513,17 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             if truncated:
                 statuses.append("Results limited to 200 rows")
         def field(key, label):
-            if key == "actor" and identities:
-                options = "".join(f'<option value="{escape(ident,quote=True)}" label="{escape(meta[0],quote=True)}'
-                                  + ("" if meta[1] else " ("+_t("revoked","widerrufen")+")")
-                                  + '"></option>' for ident,meta in sorted(identities.items()))
+            if key == "actor":
+                from .actor_display import actor_label
+                # Submit names from UI suggestions; retain stable actor IDs in the store.
+                names = sorted({meta[0] for meta in (identities or {}).values()}, key=str.casefold)
+                options = "".join(f'<option value="{escape(name,quote=True)}"></option>' for name in names)
+                displayed = values.get(key, "")
+                if displayed.startswith(("ai:", "oidc:")):
+                    info = identities.get(displayed) if identities else None
+                    displayed = info[0] if info else actor_label(displayed, None, _t)
                 return (f'<p><label>{escape(label)} <input name="actor" list="known-client-identities" '
-                        f'value="{escape(values.get(key, ""),quote=True)}"></label>'
+                        f'value="{escape(displayed,quote=True)}"></label>'
                         f'<datalist id="known-client-identities">{options}</datalist></p>')
             return f'<p><label>{escape(label)} <input name="{key}" value="{escape(values.get(key, ""))}"></label></p>'
         selected_kind = values.get("kind", "")
@@ -698,7 +698,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             csp = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-            if allow_script or b'src="/navigation.js"' in body:
+            if allow_script or b'src="/navigation.js"' in body or b'src="/pwa/approval-return.js"' in body:
                 csp += "; script-src 'self'"
             if kind.startswith("text/html") and b'href="/manifest.webmanifest"' in body:
                 csp += "; manifest-src 'self'; img-src 'self'; worker-src 'self'"
@@ -782,10 +782,9 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             return True
 
         def _dashboard(self):
-            from .web_local_session import LOCAL_COOKIE
             from .web_oidc import SESSION_COOKIE
             cookies = self.headers.get_all("Cookie", [])
-            if (self._browser_document() and (cookie_value(cookies, LOCAL_COOKIE) or cookie_value(cookies, SESSION_COOKIE))
+            if (self._browser_document() and ((isinstance(operator, BootstrapOperatorAuth) and cookie_value(cookies, operator.sessions.cookie_name)) or cookie_value(cookies, SESSION_COOKIE))
                     and not self._operator_valid() and self._login_redirect()):
                 return
             if bootstrap is not None:
@@ -1333,6 +1332,18 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 # Check availability without refreshing the inactivity deadline.
                 status = 204 if self._browser_session_valid(touch=False) else 401
                 self._send(status, "text/plain; charset=utf-8", b"")
+                return
+            if push_enabled and policy_pages is not None and path == "/operator/web-push/decision-token":
+                if url.query:
+                    self.send_error(400)
+                elif self._require_operator():
+                    self._send(200, "application/json", json.dumps({"csrf": operator.csrf}).encode())
+                return
+            if push_enabled and path == "/operator/web-push/https":
+                if not self._require_operator():
+                    return
+                content = web_push_ui.https_help(_t)
+                self._send(200, "text/html; charset=utf-8", _subpage(_t("Web UI HTTPS setup", "HTTPS-Einrichtung der Weboberfläche"), content).encode())
                 return
             if push_enabled and path == web_push_ui.PATH:
                 if url.query:
@@ -2094,12 +2105,14 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             title = web_agent_install.title_for(execution, _t)
             copied = _t("Copied.", "Kopiert.")
             manual = _t("Command selected. Copy it manually.", "Befehl markiert. Bitte manuell kopieren.")
-            body = ('<dialog open aria-labelledby="agent-install-title">'
+            body = ('<dialog open aria-labelledby="agent-install-title" class="agent-install-dialog">'
                     f'<h2 id="agent-install-title">{title}</h2>'
+                    f'<p>{_t("Copy the complete command and run it in the indicated terminal. Keep this page open until you have copied it.", "Kopieren Sie den vollständigen Befehl und führen Sie ihn im angegebenen Terminal aus. Lassen Sie diese Seite offen, bis Sie den Befehl kopiert haben.")}</p>'
                     f'<textarea id="agent-install-command" rows="12" cols="72" aria-label="{title}" readonly>{escape(command)}</textarea>'
-                    f'<p><button type="button" id="agent-install-copy" aria-label="{_t("Copy command", "Befehl kopieren")}" title="{_t("Copy command", "Befehl kopieren")}">⧉</button></p>'
+                    f'<p><button type="button" id="agent-install-copy" aria-label="{_t("Copy command", "Befehl kopieren")}">⧉ {_t("Copy command", "Befehl kopieren")}</button></p>'
                     f'<p role="status" id="agent-copy-status" data-copied="{copied}" data-manual="{manual}"></p>'
-                    f'<p><a href="{_AGENT_INSTALL}">{_t("Close", "Schließen")}</a></p></dialog>'
+                    f'<p>{_t("When installation finishes, open Host Agents and check whether your new agent is connected. Generating the command alone does not establish a connection.", "Öffnen Sie nach der Installation die Host-Agenten und prüfen Sie, ob Ihr neuer Agent verbunden ist. Das Erzeugen des Befehls allein stellt keine Verbindung her.")}</p>'
+                    f'<p><a href="{_AGENT_OVERVIEW}">{_t("Open Host Agents", "Host-Agenten öffnen")}</a> · <a href="{_AGENT_INSTALL}">{_t("Close", "Schließen")}</a></p></dialog>'
                     f'<script src="{_AGENT_COPY_PATH}" defer></script>')
             self._send(200, "text/html; charset=utf-8", _subpage(title, body).encode(), allow_script=True)
 
@@ -2416,6 +2429,8 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                     return
                 if set(form) == {"csrf", "action", "subscription", "language"} and form["action"] == "subscribe":
                     result = push_service.subscribe(form["subscription"], form["language"])
+                elif set(form) == {"csrf", "action", "endpoint"} and form["action"] == "status":
+                    result = push_service.subscribed(form["endpoint"])
                 elif set(form) == {"csrf", "action", "endpoint"} and form["action"] == "unsubscribe":
                     result = push_service.unsubscribe(form["endpoint"])
                 else:
@@ -3063,10 +3078,13 @@ def main(*, policy_runtime=None, policy_operator=None, policy_resolve=None, cont
         port = int(os.environ.get("HOMELAB_COMMANDER_WEB_PORT", "8080"))
         if not host or not 1 <= port <= 65535:
             raise ValueError
+        access_mode = os.environ.get("HOMELAB_COMMANDER_WEB_ACCESS_MODE", "https")
+        if access_mode not in {"http", "https"}:
+            raise ValueError("invalid web access mode")
         credential = os.environ.get("COMMANDER_HTTP_CREDENTIAL_FILE")
         bootstrap_dir = os.environ.get("HOMELAB_COMMANDER_WEB_BOOTSTRAP_DIR")
         bootstrap = WebBootstrap(bootstrap_dir) if bootstrap_dir else None
-        operator = BootstrapOperatorAuth(bootstrap) if bootstrap else (OperatorAuth(credential) if credential else None)
+        operator = BootstrapOperatorAuth(bootstrap, access_mode=access_mode) if bootstrap else (OperatorAuth(credential) if credential else None)
         editor = TargetHeaderEditor(os.environ) if operator else None
         oidc = None
         if bootstrap is not None:
@@ -3204,6 +3222,21 @@ MOBILE_NAV_JS = """
             }
         });
     }
+    for (const button of document.querySelectorAll('[data-use-operation-example]')) {
+        const form = button.closest('form');
+        const protocol = form.querySelector('[name="protocol"]');
+        const operations = form.querySelector('[name="resources"]');
+        if (!protocol || !operations) continue;
+        button.hidden = false;
+        button.addEventListener('click', () => {
+            const example = Array.from(form.querySelectorAll('[data-operation-example]'))
+                .find(item => item.dataset.operationExample === protocol.value);
+            if (!example) return;
+            const sample = example.textContent;
+            operations.value = sample;
+            operations.dispatchEvent(new Event('input', {bubbles: true}));
+        });
+    }
     const opener = document.getElementById('mobile-nav-toggle');
     const nav = document.getElementById('primary-navigation');
     const closer = document.getElementById('mobile-nav-close');
@@ -3281,6 +3314,8 @@ footer { color: #aab9cb; font-size: .8rem; margin-top: 2rem; }
 @media (max-width: 700px) { .layout { display: block; } aside { border-right: 0; border-bottom: 1px solid #2c394a; padding: 1.25rem; } nav { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: 1rem; } nav a { padding: .45rem .6rem; } .sidebar-note { margin: 1rem .6rem 0; } main { padding-top: 2rem; } section { padding: 1.15rem; } }
 li { overflow-wrap: anywhere; }
 input, select, textarea { max-width: 100%; }
+.agent-install-dialog { width: min(44rem, calc(100% - 2rem)); max-width: calc(100% - 2rem); overflow-wrap: anywhere; }
+.agent-install-dialog textarea { display: block; width: 100%; min-width: 0; }
 @media (max-width: 480px) {
   main { overflow-wrap: anywhere; }
   form label { display: block; min-width: 0; margin-bottom: .45rem; }

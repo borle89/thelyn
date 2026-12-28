@@ -158,6 +158,9 @@ def _agent_profile_source(env, *, refresh=False, cursor="", refresh_cursor=""):
         items = []
         partial = False
         for row in rows:
+            if not isinstance(row, dict):
+                partial = True
+                continue
             identity = _label(row.get("agent_id"))
             state = row.get("profile_status")
             if identity is None or state not in {"observed", "stale", "unknown"}:

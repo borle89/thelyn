@@ -422,3 +422,53 @@ button.account-logout:not(.mobile-nav-control) { background:transparent; color:#
 """
 
 STYLE_OVERHAUL += '\n/* Compact overview: actionable rows instead of large destination tiles. */\n.overview-summary,.overview-messages { padding:.85rem 1rem; }\n.overview-summary h2,.overview-messages h2 { margin:0 0 .45rem; font-size:1.05rem; }\n.overview-summary ul,.overview-messages > ul { margin:0; padding:0; list-style:none; }\n.overview-summary li,.overview-messages > ul > li { padding:.48rem 0; overflow-wrap:anywhere; }\n.overview-summary li + li,.overview-messages > ul > li + li { border-top:1px solid var(--line); }\n.overview-summary li a { font-weight:650; }\n.overview-messages time { color:var(--muted); font-size:.84rem; }\n.overview-filter { margin:.3rem 0 .55rem; }\n.overview-filter summary { cursor:pointer; color:var(--muted); }\n.overview-filter form { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .8rem; margin:.45rem 0; }\n.overview-filter label { display:inline-flex; align-items:center; gap:.35rem; }\n.overview-filter input[type=checkbox] { width:auto; margin:0; }\n.overview-messages > p { font-size:.82rem; margin:.45rem 0 0; }\n@media (max-width:700px) { .overview-summary,.overview-messages { padding:.65rem .75rem; } .overview-filter form { gap:.4rem .6rem; } }\n'
+
+# Use the two original logo polygons in every expandable details control.
+# Existing spans are retained for layout, hidden generic marker replaced only
+# where those spans already provide the indicator. Native details semantics stay.
+_FOLD_DOWN, _FOLD_DOWN_RATIO = web_brand.fold_geometry(False)
+_FOLD_UP, _FOLD_UP_RATIO = web_brand.fold_geometry(True)
+STYLE_OVERHAUL += f"""
+:root {{
+  --thelyn-fold-down: {_FOLD_DOWN};
+  --thelyn-fold-up: {_FOLD_UP};
+  --thelyn-fold-down-ratio: {_FOLD_DOWN_RATIO};
+  --thelyn-fold-up-ratio: {_FOLD_UP_RATIO};
+  --thelyn-fold-mint: {web_brand.LIGHT_ACCENT};
+  --thelyn-fold-ink: {web_brand.LIGHT_INK};
+}}
+:root[data-theme="dark"] {{
+  --thelyn-fold-mint: {web_brand.DARK_ACCENT};
+  --thelyn-fold-ink: {web_brand.DARK_INK};
+}}
+details > summary {{ list-style:none; cursor:pointer; }}
+details > summary::-webkit-details-marker {{ display:none; }}
+details > summary::after,
+details > summary > .chevron,
+details > summary > .policy-chevron,
+details > summary > .account-chevron {{
+  content:""; display:inline-block; flex:none; height:.95rem; width:auto;
+  aspect-ratio:var(--thelyn-fold-down-ratio);
+  clip-path:var(--thelyn-fold-down); background:var(--thelyn-fold-mint);
+  font-size:0; line-height:0; vertical-align:middle; transform:none;
+  margin-left:auto; border-radius:0;
+}}
+details > summary::after {{ float:right; margin-inline-start:.5rem; }}
+details.agent-profile > summary::after {{ float:none; margin-left:auto; }}
+#primary-navigation details > summary::after,
+details.policy-category > summary::after,
+details.account-menu > summary::after {{ content:none; display:none; }}
+details[open] > summary::after,
+details[open] > summary > .chevron,
+details[open] > summary > .policy-chevron,
+details[open] > summary > .account-chevron {{
+  clip-path:var(--thelyn-fold-up);
+  aspect-ratio:var(--thelyn-fold-up-ratio);
+  background:var(--thelyn-fold-ink); transform:none;
+}}
+details.account-menu > summary > .account-chevron {{
+  display:inline-block; height:.95rem; width:auto;
+  background:var(--thelyn-fold-mint); border-radius:0;
+}}
+details.account-menu[open] > summary > .account-chevron {{ background:var(--thelyn-fold-ink); }}
+"""

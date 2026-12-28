@@ -8,6 +8,10 @@ Collect facts before suggesting changes. For a service problem:
 5. Explain the confirmed first failure, what is still unknown, and an
    appropriate next action. Do not report a guess as a confirmed root cause.
 
+For Linux service Triage, systemd state describes the selected unit, not
+application health. Review any separately configured endpoint and journal
+evidence; an unavailable observation does not negate a confirmed unit state.
+
 Example discovery, followed by a read only if the schema and target match:
 
 ```json

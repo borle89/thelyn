@@ -2,6 +2,8 @@
 from html import escape
 from urllib.parse import urlsplit, urlunsplit
 import ipaddress
+import json
+import shlex
 
 from .policy_runtime import Role
 
@@ -71,6 +73,15 @@ def _copy(value, key, label, t):
             f'<div class="mcp-copy-row"><input readonly id="{key}" value="{escape(value, quote=True)}">'
             f'<button type="button" class="icon-button" data-copy-input="{key}" '
             f'aria-label="{t("Copy address", "Adresse kopieren")}" title="{t("Copy address", "Adresse kopieren")}">&#x2398;</button></div>'
+            f'<span id="{key}-status" role="status" data-copied="{t("Copied", "Kopiert")}" '
+            f'data-manual="{t("Copy manually", "Manuell kopieren")}"></span>')
+
+
+def _copy_config(value, key, label, t):
+    return (f'<label for="{key}">{escape(label)}</label>'
+            f'<textarea readonly id="{key}" rows="4">{escape(value)}</textarea>'
+            f'<button type="button" class="icon-button" data-copy-input="{key}" '
+            f'aria-label="{t("Copy configuration", "Konfiguration kopieren")}">{t("Copy", "Kopieren")}</button>'
             f'<span id="{key}-status" role="status" data-copied="{t("Copied", "Kopiert")}" '
             f'data-manual="{t("Copy manually", "Manuell kopieren")}"></span>')
 
@@ -159,8 +170,9 @@ class AiClientPages:
         local, public = self.registry.endpoints(self.operator,default=self.defaults)
         body=[f'<p>{t("Distinct external MCP identities use the central Policy. Browser sign-in is unchanged.","Getrennte externe MCP-Identit&auml;ten nutzen die zentrale Policy. Die Browser-Anmeldung bleibt unver&auml;ndert.")}</p>',
               '<section><h2>'+t("MCP addresses","MCP-Adressen")+'</h2>']
+        body.append(f'<p>{t("Choose the address reachable from the machine running the client: local for its LAN or VPN, public for remote access when configured. Localhost refers to the client machine. Saved addresses do not verify connectivity.", "Wähle die vom Client-Rechner erreichbare Adresse: lokal für dessen LAN oder VPN, öffentlich für Fernzugriff, falls eingerichtet. Localhost bezeichnet den Client-Rechner. Gespeicherte Adressen bestätigen keine Verbindung.")}</p>')
         if local:
-            body.append(_copy(local,"local-mcp",t("Local MCP address","Lokale MCP-Adresse"),t))
+            body.append(_copy(local,"local-mcp",t("Local MCP address (configured, reachability not verified)","Lokale MCP-Adresse (konfiguriert, Erreichbarkeit nicht geprüft)"),t))
         else:
             body.append(f'<p>{t("Local MCP address not configured","Lokale MCP-Adresse nicht konfiguriert")}</p>')
         if public:
@@ -200,6 +212,16 @@ class AiClientPages:
                                 +f'<button type="submit" class="danger-button">{t("Revoke","Widerrufen")}</button></form>')
                 body.append("</article>")
             body.append(f'<p>{t("Active means registered, not necessarily connected.","Aktiv bedeutet registriert, nicht zwingend verbunden.")}</p></section>')
+            labels = self.registry.legacy_display_labels(self.operator)
+            if labels:
+                body.append(f'<section><h2>{t("Legacy connection names", "Namen bisheriger Verbindungen")}</h2>'
+                            f'<p>{t("Display names do not change access.", "Anzeigenamen ändern den Zugriff nicht.")}</p>')
+                for identity, label in labels:
+                    body.append(f'<article><h3>{escape(label)}</h3>'
+                                + _form(csrf, "label-legacy", identity=identity)
+                                + f'<label>{t("Connection name", "Verbindungsname")} <input name="label" value="{escape(label, quote=True)}" required></label> '
+                                + f'<button type="submit">{t("Save name", "Name speichern")}</button></form></article>')
+                body.append('</section>')
         if section != "overview":
             context={
               "chat-applications":t("For chat applications, use the client instructions for fixed Bearer tokens or a configured remote OAuth identity.","F&uuml;r Chat-Anwendungen nutze die Anleitungen f&uuml;r feste Bearer-Tokens oder eine konfigurierte Remote-OAuth-Identit&auml;t."),
@@ -207,6 +229,23 @@ class AiClientPages:
               "api":t("For provider API integrations, supply the MCP URL and this Thelyn token separately from any provider API key.","F&uuml;r Provider-API-Integrationen gib die MCP-URL und diesen Thelyn-Token getrennt vom Provider-API-Schl&uuml;ssel an.")
             }
             body.append(f'<p>{context[section]}</p>')
+        if section == "command-line":
+            body.append(f'<section><h2>{t("CLI setup", "CLI-Einrichtung")}</h2>'
+                        f'<p>{t("Create a separate named token below for each client. It is shown once; set it securely in the client process environment before launch. Never put the token value in a command or configuration file.", "Erstelle unten für jeden Client einen eigenen benannten Token. Er wird einmal angezeigt; hinterlege ihn vor dem Start sicher in der Prozessumgebung des Clients. Schreibe den Tokenwert nicht in einen Befehl oder eine Konfigurationsdatei.")}</p>'
+                        f'<p>{t("Choose one matching address below for each client. Add the Codex entry to your private ~/.codex/config.toml without replacing other entries. For Claude Code, run the command with a current version that supports environment-variable expansion in remote headers.", "Wähle unten für jeden Client eine passende Adresse. Ergänze den Codex-Eintrag in deiner privaten ~/.codex/config.toml, ohne andere Einträge zu ersetzen. Führe für Claude Code den Befehl mit einer aktuellen Version aus, die Umgebungsvariablen in Remote-Headern unterstützt.")}</p>')
+            for key, address, label in (("local", local, t("Local", "Lokal")),
+                                        ("public", public, t("Public", "Öffentlich"))):
+                if not address:
+                    continue
+                codex = ('[mcp_servers.thelyn]\nurl = ' + json.dumps(address)
+                         + '\nbearer_token_env_var = "THELYN_CODEX_TOKEN"')
+                config = json.dumps({"type": "http", "url": address,
+                                     "headers": {"Authorization": "Bearer ${THELYN_CLAUDE_TOKEN}"}},
+                                    separators=(",", ":"))
+                claude = "claude mcp add-json thelyn " + shlex.quote(config) + " --scope user"
+                body.append(_copy_config(codex, key + "-codex", label + " — Codex CLI", t))
+                body.append(_copy_config(claude, key + "-claude", label + " — Claude Code", t))
+            body.append(f'<p>{t("Check with codex mcp list or Claude Code /mcp, then try read-only discovery. A saved address or registered token alone does not establish a connection.", "Prüfe mit codex mcp list oder Claude Code /mcp und versuche dann eine schreibgeschützte Abfrage. Eine gespeicherte Adresse oder ein registrierter Token allein stellt keine Verbindung her.")}</p></section>')
         if section != "overview":
             body.append('<section><h2>'+t("New token client","Neuer Token-Client")+'</h2>'
                         +_form(csrf,"create-token")
@@ -238,6 +277,9 @@ class AiClientPages:
         if cmd=="register-oidc" and set(fields)=={"command","label","issuer","oauth_client","subject"}:
             self.registry.register_oidc(self.operator,fields["label"],issuer=fields["issuer"],
                          oauth_client=fields["oauth_client"],subject=fields["subject"])
+            return None
+        if cmd=="label-legacy" and set(fields)=={"command","identity","label"}:
+            self.registry.label_legacy_identity(self.operator, fields["identity"], fields["label"])
             return None
         if cmd=="rotate" and set(fields)=={"command","client_id"}:
             return self.registry.rotate_token(self.operator,fields["client_id"])

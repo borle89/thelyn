@@ -14,6 +14,15 @@ from homelab_commander import web_push_ui
 
 
 class PushUI(unittest.TestCase):
+    def test_https_guide_uses_the_configured_listener(self):
+        for language in (0, 1):
+            help_text = web_push_ui.https_help(lambda en, de: (en, de)[language])
+            self.assertIn("COMMANDER_WEB_UI_PUBLISH_IP", help_text)
+            self.assertIn("COMMANDER_WEB_UI_PUBLISH_PORT", help_text)
+            self.assertIn("reverse_proxy 127.0.0.1:18544", help_text)
+            self.assertNotIn("Keep the existing Web UI bound to 127.0.0.1", help_text)
+            self.assertNotIn("Belasse die Weboberfläche auf 127.0.0.1", help_text)
+
     def test_existing_auth_csrf_no_subscription_on_get(self):
         class ExistingOperator:
             csrf = "fixture-csrf"

@@ -122,6 +122,53 @@ class PushStateTests(unittest.TestCase):
             self.assertEqual(store.dispatch_pending(queue, operator)["accepted"], 0)
             self.assertEqual(queue.status(client, job)["state"], "approved")
 
+    def test_optional_subject_and_subscription_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WebPush(tmp, "")
+            sub, _, _ = browser_subscription()
+            self.assertIsNone(store.subject)
+            self.assertEqual(store.subscribed(sub["endpoint"]), {"subscribed": False})
+            store.subscribe(sub, "en")
+            self.assertEqual(store.subscribed(sub["endpoint"]), {"subscribed": True})
+            store.unsubscribe(sub["endpoint"])
+            self.assertEqual(store.subscribed(sub["endpoint"]), {"subscribed": False})
+            self.assertEqual(WebPush(tmp, "https://example.invalid/contact/team").subject,
+                             "https://example.invalid/contact/team")
+
+    def test_no_subject_vapid_signature_with_transport_fixture(self):
+        import sys
+        import types
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+        captured = {}
+        class FakePusher:
+            def __init__(self, subscription, requests_session):
+                captured["subscription"] = subscription
+            def send(self, **kwargs):
+                captured.update(kwargs)
+                return types.SimpleNamespace(status_code=201)
+        class FakeException(Exception):
+            pass
+        fake = types.SimpleNamespace(WebPusher=FakePusher, WebPushException=FakeException)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {"pywebpush": fake}):
+            store = WebPush(tmp, "")
+            sub, _, _ = browser_subscription()
+            self.assertEqual(_send_webpush(sub, {"type": "approval_request"}, store._private,
+                                           None, 60, session=object()), 201)
+            fields = dict(piece.strip().split("=", 1) for piece in
+                          captured["headers"]["Authorization"][6:].split(","))
+            head, claims, signature = fields["t"].split(".")
+            decode = lambda value: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+            self.assertEqual(json.loads(decode(claims))["aud"], "https://push.invalid")
+            self.assertNotIn("sub", json.loads(decode(claims)))
+            sig = decode(signature)
+            public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), decode(fields["k"]))
+            public.verify(encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")),
+                          (head + "." + claims).encode(), ec.ECDSA(hashes.SHA256()))
+            self.assertEqual(fields["k"], store.public_key)
+
     def test_invalid_subscription_without_delivery(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = WebPush(tmp, "mailto:fixture@example.invalid", sender=lambda *_: self.fail("unexpected send"))
@@ -191,3 +238,38 @@ class EncryptedDeliveryTest(unittest.TestCase):
             self.assertEqual(payload, {"type": "approval_request", "language": "en", "job_id": job})
             self.assertEqual(store.dispatch_pending(queue, None)["accepted"], 0)
             session.close()
+
+    def test_real_library_without_contact_and_transport_failures(self):
+        import http_ece
+        import requests
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WebPush(tmp, "")
+            sub, key, auth = browser_subscription()
+            captured = []
+            class CaptureSession(requests.Session):
+                def post(self, url, **kwargs):
+                    captured.append(kwargs)
+                    response = requests.Response()
+                    response.status_code, response.url, response._content = 201, url, b""
+                    return response
+            with CaptureSession() as session:
+                self.assertEqual(_send_webpush(sub, {"fixture": "value"}, store._private,
+                                               None, 60, session=session), 201)
+            headers = {k.lower(): v for k, v in captured[0]["headers"].items()}
+            jwt = headers["authorization"].split("t=", 1)[1].split(",", 1)[0]
+            claims = jwt.split(".")[1]
+            self.assertNotIn("sub", json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4))))
+            self.assertEqual(json.loads(http_ece.decrypt(captured[0]["data"], private_key=key,
+                                                        auth_secret=auth, version="aes128gcm")),
+                             {"fixture": "value"})
+            def redirect(session, url, **kwargs):
+                self.assertFalse(kwargs["allow_redirects"])
+                response = requests.Response()
+                response.status_code, response.url, response._content = 302, url, b""
+                return response
+            with patch.object(requests.Session, "post", redirect):
+                self.assertEqual(_send_webpush(sub, {}, store._private, None, 60), 302)
+            with patch.object(requests.Session, "post", side_effect=requests.ConnectionError("fixture")):
+                self.assertIsNone(_send_webpush(sub, {}, store._private, None, 60))

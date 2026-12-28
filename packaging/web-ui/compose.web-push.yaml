@@ -4,7 +4,7 @@ services:
     image: ${COMMANDER_WEB_PUSH_IMAGE:?Set the Web Push-enabled Commander Web UI image}
     environment:
       HOMELAB_COMMANDER_WEB_PUSH_STATE: /commander-web-push-state
-      HOMELAB_COMMANDER_WEB_PUSH_SUBJECT: ${COMMANDER_WEB_PUSH_SUBJECT:?Set a VAPID contact URI}
+      HOMELAB_COMMANDER_WEB_PUSH_SUBJECT: ${COMMANDER_WEB_PUSH_SUBJECT:-}
     volumes:
       - type: bind
         source: ${COMMANDER_WEB_PUSH_STATE_DIR:?Set the dedicated writable subscription state directory}

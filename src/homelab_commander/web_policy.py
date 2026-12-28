@@ -247,6 +247,23 @@ class PolicyPages:
         body.append('<script src="/policy.js" defer></script>')
         return "".join(body)
 
+    def identity_label(self, identity, language):
+        """Use the same verified actor label for cards and notifications."""
+        from .actor_display import actor_label
+        lookup = (lambda value: self.client_registry.identity_metadata(self.actor, value)) if self.client_registry is not None else None
+        return actor_label(identity, lookup, lambda en, de: _text((en, de), language))
+
+    def notification_details(self, row, language):
+        identity = row.get("actor", {}).get("identity", "")
+        label = self.identity_label(identity, language)
+        actions = [_text(_ACTIONS[a], language) for a in row.get("actions", []) if a in _ACTIONS]
+        details = self.queue.details(self.actor, row["job_id"])
+        preview = _command_preview(details) if isinstance(details, dict) else None
+        return {"initiator": str(label)[:120],
+                "action": ", ".join(actions)[:200] or _text(("Action", "Aktion"), language),
+                "target": str(row.get("target") or "-")[:120],
+                "command": (preview or "")[:160]}
+
     def approvals(self,csrf,language):
         t=lambda en,de:_text((en,de),language)
         rows=self.queue.history(self.actor)
@@ -262,22 +279,20 @@ class PolicyPages:
         for row in rows:
             job=row["job_id"]
             identity = row["actor"]["identity"]
-            try:
-                metadata = (self.client_registry.identity_metadata(self.actor, identity)
-                            if self.client_registry is not None else None)
-            except (OSError,ValueError):
-                metadata = None
-            label = metadata[0] if metadata else (t("Unknown client","Unbekannter Client")
-                                                  if identity.startswith("ai:") else t("Unnamed OIDC client", "Unbenannter OIDC-Client")
-                                                  if identity.startswith("oidc:") else identity)
-            status = f' ({t("revoked","widerrufen")})' if metadata and not metadata[1] else ""
+            label = self.identity_label(identity, language)
             action_label = ", ".join(_text(_ACTIONS[a], language) for a in row["actions"])
             body.append(f'<article id="approval-{escape(job)}"><h2>{escape(action_label)}</h2>'
-                        f'<p>{t("Target","Ziel")}: {escape(row["target"] or "-")} &middot; {t("Initiator","Ausl&ouml;ser")}: {escape(label)}{status}</p>'
+                        f'<p>{t("Target","Ziel")}: {escape(row["target"] or "-")} &middot; {t("Initiator","Ausl&ouml;ser")}: {escape(label)}</p>'
                         f'<p>{t("Actions","Aktionen")}: {escape(", ".join(_text(_ACTIONS[a],language) for a in row["actions"]))}</p>')
             body.append(f'<p>{t("Status", "Status")}: {t(*states[row["state"]])}</p>')
-            if identity.startswith(("ai:", "oidc:")):
-                body.append(f'<details><summary>{t("Client identity","Client-Identit&auml;t")}</summary><p>{escape(identity)}</p></details>')
+            if identity.startswith("oidc:") and label == t("Unidentified connection", "Nicht zugeordnete Verbindung"):
+                body.append(f'<form method="post" action="/operator/ai-clients">'
+                            f'<input type="hidden" name="csrf" value="{escape(csrf, quote=True)}">'
+                            f'<input type="hidden" name="command" value="label-legacy">'
+                            f'<input type="hidden" name="identity" value="{escape(identity, quote=True)}">'
+                            f'<label>{t("Connection name", "Verbindungsname")} <input name="label" required></label> '
+                            f'<button type="submit">{t("Save name in AI clients", "Name unter KI-Clients speichern")}</button>'
+                            f'<p>{t("Display name only; access stays unchanged.", "Nur Anzeigename; der Zugriff bleibt unverändert.")}</p></form>')
             details=self.queue.details(self.actor,job)
             is_file = row["operation_id"] == "host-agent.file_write"
             if details is not None:

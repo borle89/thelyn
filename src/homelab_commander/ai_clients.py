@@ -58,6 +58,8 @@ class AiClients:
                        "local TEXT NOT NULL, public TEXT NOT NULL)")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ai_active_oidc "
                        "ON ai_clients(issuer,oauth_client,subject) WHERE kind='oidc' AND active=1")
+            db.execute("CREATE TABLE IF NOT EXISTS ai_legacy_display_labels "
+                       "(identity TEXT PRIMARY KEY, label TEXT NOT NULL)")
 
     @contextmanager
     def _connect(self):
@@ -157,30 +159,45 @@ class AiClients:
                        "DO UPDATE SET local=excluded.local,public=excluded.public", (local, public))
 
     def identity_names(self, operator: Actor):
-        """Stable actor to current name/status, excluding every credential field."""
+        """Actor-to-display metadata, including registered legacy OIDC identities."""
+        from types import SimpleNamespace
+        from .http_mcp_identity import external_actor
         self._operator(operator)
         with self._connect() as db:
-            rows = db.execute("SELECT id,label,active FROM ai_clients").fetchall()
-        return {"ai:" + rid: (label, bool(active)) for rid,label,active in rows}
+            rows = db.execute("SELECT id,label,kind,active,issuer,oauth_client,subject FROM ai_clients ORDER BY rowid").fetchall()
+            legacy = db.execute("SELECT identity,label FROM ai_legacy_display_labels").fetchall()
+        names = {identity: (label, True) for identity, label in legacy}
+        registered_oidc = {}
+        for rid, label, kind, active, issuer, client, subject in rows:
+            metadata = (label, bool(active))
+            names["ai:" + rid] = metadata
+            if kind == "oidc":
+                identity = external_actor(SimpleNamespace(claims={"iss": issuer},
+                                                           client_id=client, subject=subject)).identity
+                # The active mapping supersedes previous revoked registrations.
+                if identity not in registered_oidc or active or not registered_oidc[identity][1]:
+                    registered_oidc[identity] = metadata
+        names.update(registered_oidc)
+        return names
+
+    def label_legacy_identity(self, operator: Actor, identity: str, label: str):
+        """Set presentation metadata only; this does not register or authorize a client."""
+        self._operator(operator)
+        label = self._label(label)
+        if not isinstance(identity, str) or not re.fullmatch(r"oidc:[A-Za-z0-9_-]{43}", identity):
+            raise ClientRegistryError("invalid legacy identity")
+        with self._connect() as db:
+            db.execute("INSERT INTO ai_legacy_display_labels VALUES(?,?) "
+                       "ON CONFLICT(identity) DO UPDATE SET label=excluded.label", (identity, label))
+
+    def legacy_display_labels(self, operator: Actor):
+        self._operator(operator)
+        with self._connect() as db:
+            return db.execute("SELECT identity,label FROM ai_legacy_display_labels ORDER BY rowid").fetchall()
 
     def identity_metadata(self, operator: Actor, identity: str):
         """Current registered name and active state, without authentication data."""
-        self._operator(operator)
-        if not isinstance(identity, str):
-            return None
-        with self._connect() as db:
-            if identity.startswith("ai:") and _ID.fullmatch(identity[3:]):
-                row = db.execute("SELECT label,active FROM ai_clients WHERE id=?", (identity[3:],)).fetchone()
-                return (row[0], bool(row[1])) if row else None
-            if identity.startswith("oidc:"):
-                from types import SimpleNamespace
-                from .http_mcp_identity import external_actor
-                rows = db.execute("SELECT label,active,issuer,oauth_client,subject FROM ai_clients WHERE kind='oidc'").fetchall()
-                matches = [(label, bool(active)) for label, active, issuer, client, subject in rows
-                           if external_actor(SimpleNamespace(claims={"iss": issuer}, client_id=client,
-                                                             subject=subject)).identity == identity]
-                return matches[0] if len(matches) == 1 else None
-        return None
+        return self.identity_names(operator).get(identity) if isinstance(identity, str) else None
 
     def authenticate_token(self,value: str) -> Actor | None:
         match=_TOKEN.fullmatch(value) if isinstance(value,str) else None

@@ -6,7 +6,11 @@ their existing configuration. The common API target registry uses the same
 operator-managed profile and credential references for these protocols.
 
 Open **API → New target** and select the protocol, endpoint, authentication and
-named operations. SOAP uses the full HTTP(S) endpoint; WebSocket uses the full
+named operations. In the creation form, **Replace operations with selected sample** fills
+the operations field for the selected protocol; adapt the sample to your service.
+Changing protocol leaves the field untouched; only the explicit sample button
+replaces the operations. Without JavaScript, the examples remain
+available for manual entry. SOAP uses the full HTTP(S) endpoint; WebSocket uses the full
 WS(S) endpoint. Named operations with `"mode":"read"` are exposed through
 `operation_query`; operations without mode or with `"mode":"write"` use
 `operation_execute` and the existing central policy. Mark an operation read-only

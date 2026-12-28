@@ -7,6 +7,14 @@ der normale Katalogzugang bleibt lesend.
 
 ## Fresh combined CE quickstart
 
+Set `HOMELAB_COMMANDER_WEB_ACCESS_MODE` in the Web UI environment to the
+single browser access mode selected by the installer: `http` or `https`.
+It defaults to `https` for existing deployments. HTTP mode uses cleartext and
+a separate local session cookie; HTTPS mode expects HTTPS at the browser,
+typically terminated by a reverse proxy. The setting does not configure TLS
+or change OIDC or policy authentication. Restart the Web UI after changing it.
+Browser app installation and notifications require a secure context.
+
 Use the existing image/configuration variables and the private browser
 bootstrap state directories described in [FIRST-LOGIN](FIRST-LOGIN.md).
 For the normal full CE stack, load the core, optional HTTPS transport,
