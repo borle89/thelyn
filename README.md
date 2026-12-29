@@ -120,6 +120,7 @@ Thelyn is currently developed by the project team. Public pull requests are limi
 - [Compatibility and supported environments](docs/COMPATIBILITY.md)
 - [Security and vulnerability reporting](SECURITY.md)
 - [Contributing and support](CONTRIBUTING.md)
+- [Community Edition roadmap](ROADMAP.md)
 - [Release evidence, signatures and SBOMs](docs/RELEASE-EVIDENCE.md)
 
 ## Support Thelyn
