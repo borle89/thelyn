@@ -153,11 +153,11 @@ class PackagedPolicyStartupTest(unittest.TestCase):
                     # hostname where /mcp still belongs to the transport.
                     home = client.get(web+"/", headers=auth)
                     self.assertEqual(home.status_code,200)
-                    self.assertIn('href="/operator/mcp-connections"',home.text)
+                    self.assertIn('href="/operator/mcp-settings"',home.text)
                     self.assertNotIn('href="/mcp"',home.text)
-                    connections = client.get(web+"/operator/mcp-connections",headers=auth)
+                    connections = client.get(web+"/operator/mcp-settings",headers=auth)
                     self.assertEqual(connections.status_code,200,connections.text)
-                    self.assertIn('action="/api/read"',connections.text)
+                    self.assertIn('id="endpoint-settings"',connections.text)
                     self.assertEqual(client.get(base+"/mcp").status_code,401)
 
                     ai = client.get(web+"/operator/ai-clients",headers=auth)
