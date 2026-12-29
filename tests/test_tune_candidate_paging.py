@@ -57,7 +57,7 @@ class CandidatePagingTests(unittest.TestCase):
         output = "".join(f"pkg{i:03}/stable 2 amd64 [upgradable from: 1]\n" for i in range(120))
         with tempfile.TemporaryDirectory() as directory:
             profile = {"directory": Path(directory)}
-            with patch.object(host_client, "_managed_argv", return_value=[]), patch.object(host_client, "_exchange", side_effect=[b"ID=ubuntu\n\n__HC_EXIT_0\n", (output + "\n__HC_EXIT_0\n").encode()]):
+            with patch.object(host_client, "_managed_argv", return_value=[]), patch.object(host_client, "_exchange", side_effect=[b"ID=ubuntu\n\n__HC_EXIT_0\n", (output + "\n__HC_EXIT_0\n").encode(), b"\n__HC_EXIT_1\n", b"\n__HC_EXIT_1\n"]):
                 found = ssh_packages.check("box", profile, full=True)
             ssh_packages.record(profile, found)
             page = host_client._candidate_page(ssh_packages.snapshot(profile), 100)["report"]

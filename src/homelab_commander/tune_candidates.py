@@ -22,6 +22,18 @@ def empty_report(status):
             "packages": [], "truncated": False}
 
 
+CATEGORIES = ("linux", "proxmox", "docker", "container", "unknown")
+
+def package_category(row):
+    category = row.get("category")
+    return category if category in CATEGORIES else "unknown"
+
+def category_counts(rows):
+    counts = dict.fromkeys(CATEGORIES, 0)
+    for row in rows:
+        counts[package_category(row)] += 1
+    return counts
+
 def valid_report(report):
     return (isinstance(report, dict)
             and set(report) == {"status", "manager", "metadata", "packages", "truncated"}
@@ -29,8 +41,9 @@ def valid_report(report):
             and report["manager"] in ("", "apt", "dnf", "apk")
             and report["metadata"] == "local_cache" and type(report["truncated"]) is bool
             and isinstance(report["packages"], list)
-            and all(isinstance(row, dict) and set(row) == {"name", "installed_version", "available_version"}
-                    and all(isinstance(value, str) for value in row.values()) for row in report["packages"]))
+            and all(isinstance(row, dict) and {"name", "installed_version", "available_version"} <= set(row) <= {"name", "installed_version", "available_version", "origin", "category"}
+                    and all(isinstance(value, str) for value in row.values())
+                    and ("category" not in row or row["category"] in CATEGORIES) for row in report["packages"]))
 
 
 class TuneCandidates:

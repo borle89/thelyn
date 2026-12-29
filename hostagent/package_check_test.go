@@ -27,14 +27,17 @@ func TestCachedPackageCheck(t *testing.T) {
 		command         []string
 		want            packageCandidate
 	}{
-		{"apt", "Listing...\nopenssl/stable-security 3.0.2-2 amd64 [upgradable from: 3.0.2-1]", 0, []string{"apt", "list", "--upgradable"}, packageCandidate{"openssl", "3.0.2-1", "3.0.2-2"}},
-		{"dnf", "\nopenssl.x86_64 1:3.0.2-2 updates\n", 100, []string{"dnf", "-q", "--cacheonly", "check-update"}, packageCandidate{"openssl.x86_64", "1:3.0.2-1", "1:3.0.2-2"}},
-		{"apk", "Installed: Available:\nopenssl-3.0.2-r0 < 3.0.2-r1", 0, []string{"apk", "--no-network", "version", "-l", "<"}, packageCandidate{"openssl", "3.0.2-r0", "3.0.2-r1"}},
+		{"apt", "Listing...\nopenssl/stable-security 3.0.2-2 amd64 [upgradable from: 3.0.2-1]", 0, []string{"apt", "list", "--upgradable"}, packageCandidate{Name: "openssl", Installed: "3.0.2-1", Available: "3.0.2-2"}},
+		{"dnf", "\nopenssl.x86_64 1:3.0.2-2 updates\n", 100, []string{"dnf", "-q", "--cacheonly", "check-update"}, packageCandidate{Name: "openssl.x86_64", Installed: "1:3.0.2-1", Available: "1:3.0.2-2"}},
+		{"apk", "Installed: Available:\nopenssl-3.0.2-r0 < 3.0.2-r1", 0, []string{"apk", "--no-network", "version", "-l", "<"}, packageCandidate{Name: "openssl", Installed: "3.0.2-r0", Available: "3.0.2-r1"}},
 	} {
 		t.Run(tc.manager, func(t *testing.T) {
 			calls := 0
 			got := checkPackages(context.Background(), tc.manager, func(_ context.Context, bin string, args ...string) (string, int) {
 				calls++
+				if bin == "apt-cache" {
+					return "", 1
+				}
 				if bin == "rpm" {
 					if !reflect.DeepEqual(args, []string{"-q", "--qf", "%{EPOCHNUM}:%{VERSION}-%{RELEASE}", "openssl.x86_64"}) {
 						t.Fatal(args)
@@ -49,7 +52,7 @@ func TestCachedPackageCheck(t *testing.T) {
 			if got["status"] != "checked_cached" || got["metadata"] != "local_cache" || !reflect.DeepEqual(got["packages"], []packageCandidate{tc.want}) {
 				t.Fatalf("%#v", got)
 			}
-			if calls != 1 && !(tc.manager == "dnf" && calls == 2) {
+			if calls != 1 && !((tc.manager == "dnf" || tc.manager == "apt") && calls == 2) {
 				t.Fatalf("calls=%d", calls)
 			}
 		})
@@ -77,7 +80,7 @@ func TestPackageCheckPages(t *testing.T) {
 	defer func() { checkAllPackages = old }()
 	rows := make([]packageCandidate, 120)
 	for i := range rows {
-		rows[i] = packageCandidate{fmt.Sprintf("pkg%03d", i), "1", "2"}
+		rows[i] = packageCandidate{Name: fmt.Sprintf("pkg%03d", i), Installed: "1", Available: "2"}
 	}
 	checkAllPackages = func(context.Context, string, packageCommand, int) map[string]any {
 		return map[string]any{"status": "checked_cached", "manager": "apt", "metadata": "local_cache", "packages": rows, "truncated": false}

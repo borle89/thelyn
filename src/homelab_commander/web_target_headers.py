@@ -519,7 +519,27 @@ def _protocol_examples(translate):
         f'<p>{translate("For Home Assistant, use its WebSocket URL and Home Assistant authentication.", "Für Home Assistant die WebSocket-URL und Home-Assistant-Anmeldung nutzen.")}</p></details>')
 
 
-def _create_forms(editor, csrf, translate, *, kinds=None, path='/operator/headers'):
+_CREATE_TYPES = (
+    ("rest", "rest", "REST", "REST"),
+    ("soap", "rest", "SOAP", "SOAP"),
+    ("websocket", "rest", "WebSocket", "WebSocket"),
+    ("fritz", "fritz", "FRITZ!Box (TR-064)", "FRITZ!Box (TR-064)"),
+    ("mcp", "mcp", "External MCP", "Externes MCP"),
+)
+_CREATE_SAMPLES = {
+    "rest": '{"status":{"method":"GET","path":"/health"}}',
+    "soap": '{"status":{"mode":"read","namespace":"urn:example","operation":"GetStatus","action":"urn:example#GetStatus"}}',
+    "websocket": '{"status":{"mode":"read","message":{"type":"get_states","id":1}}}',
+}
+
+
+def _create_types(editor, kinds):
+    available = set(editor.paths) if kinds is None else set(editor.paths) & set(kinds)
+    return {key: (kind, en, de) for key, kind, en, de in _CREATE_TYPES if kind in available}
+
+
+def _create_forms(editor, csrf, translate, *, kinds=None, path='/operator/headers', selected_protocol="rest"):
+
     forms = []
     for kind in sorted(set(editor.paths) if kinds is None else set(editor.paths) & set(kinds)):
         if kind == "fritz":
@@ -542,12 +562,13 @@ def _create_forms(editor, csrf, translate, *, kinds=None, path='/operator/header
         protocol = ""
         if kind == "rest":
             auth += '<option value="token">Token</option><option value="home_assistant">Home Assistant (WebSocket)</option>'
-            protocol = _protocol_picker(translate)
-            resources = (f'<p>{translate("The initial operations are a REST example. Select a protocol and use its sample, then adapt it to your service.", "Die vorbelegten Aufrufe sind ein REST-Beispiel. Ein Protokoll und dessen Beispiel wählen und dieses an den Dienst anpassen.")}</p>'
+            protocol = _protocol_picker(translate, selected_protocol)
+            resources = (f'<p>{translate("The initial operations match the selected protocol. Adapt them to your service.", "Die vorbelegten Aufrufe passen zum gewählten Protokoll. An den Dienst anpassen.")}</p>'
                          f'<p><label>{translate("API operations (JSON)", "API-Aufrufe (JSON)")} <textarea name="resources" required rows="5">'
-                         '{"status":{"method":"GET","path":"/health"}}</textarea></label></p>'
+                         f'{escape(_CREATE_SAMPLES[selected_protocol], quote=False)}</textarea></label></p>'
                          f'<button type="button" hidden data-use-operation-example>{translate("Replace operations with selected sample", "Aufrufe durch gewähltes Beispiel ersetzen")}</button>' + _protocol_examples(translate))
-        forms.append(f'<section><h2>{translate(*_LABEL[kind])}{translate(" setup", " hinzufügen")}</h2>'
+        label = {"rest": "REST", "soap": "SOAP", "websocket": "WebSocket"}[selected_protocol] if kind == "rest" else translate(*_LABEL[kind])
+        forms.append(f'<section><h2>{label}{translate(" setup", " hinzufügen")}</h2>'
                      f'<form method="post" action="{path}">'
                      f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
                      f'<input type="hidden" name="kind" value="{escape(kind)}">'
@@ -622,13 +643,29 @@ def _target_rows(items, csrf, translate, *, path='/operator/headers', editor=Non
     return "".join(rows)
 
 
-def render_headers(editor, csrf, kind=None, target=None, *, saved=False, translate=lambda en, de: en, language="en", languages="", layout=None, kinds=None, path="/operator/headers", title=None):
+def render_headers(editor, csrf, kind=None, target=None, *, create=None, saved=False, translate=lambda en, de: en, language="en", languages="", layout=None, kinds=None, path="/operator/headers", title=None):
     items = [item for item in editor.summaries() if kinds is None or item[0] in kinds]
     if kind is not None and kinds is not None and kind not in kinds:
         raise ValueError("Target kind does not belong to this connection view")
     rows = _target_rows(items, csrf, translate, path=path, editor=editor)
-    forms = (f'<details id="new-target"><summary>{translate("+ Add target", "+ Ziel hinzufügen")}</summary>'
-             f'{_create_forms(editor, csrf, translate, kinds=kinds, path=path)}</details>')
+    choices = _create_types(editor, kinds)
+    if create is not None and create != "choose" and create not in choices:
+        raise ValueError("Target type does not belong to this connection view")
+    if create is None or create == "choose":
+        links = "".join(
+            f'<li><a href="{path}?new={escape(key)}">{translate(en, de)}</a></li>'
+            for key, (_, en, de) in choices.items()
+        )
+        open_attr = " open" if create == "choose" else ""
+        forms = (f'<details id="new-target"{open_attr}><summary>{translate("+ Add target", "+ Ziel hinzufügen")}</summary>'
+                 f'<p>{translate("Choose connection type", "Verbindungstyp auswählen")}</p>'
+                 f'<ul class="api-target-type-list">{links}</ul></details>')
+    else:
+        selected_kind = choices[create][0]
+        protocol = create if selected_kind == "rest" else "rest"
+        forms = (f'<details id="new-target" open><summary>{translate("+ Add target", "+ Ziel hinzufügen")}</summary>'
+                 f'<p><a href="{path}?new=choose">{translate("Change connection type", "Verbindungstyp wechseln")}</a></p>'
+                 f'{_create_forms(editor, csrf, translate, kinds={selected_kind}, path=path, selected_protocol=protocol)}</details>')
     if kind is not None and target is not None:
         # A successful deletion redirects here in older Web entry points.
         # Unknown direct links still fail unless just returned from a save.

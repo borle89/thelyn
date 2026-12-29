@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import re
+from .agent_update_receipt import receipt_outcome
 import uuid
 import time
 
@@ -20,6 +21,15 @@ def version_health(report):
             and report["status"] == "ok" and type(report["protocol"]) is int
             and report["protocol"] == 1 and matches(_VERSION, report["version"])
             and matches(_PLATFORM, report["platform"]))
+
+
+def build_update_request(artifact, version, artifact_platform):
+    """Build the existing wire request before protocol validation or sending."""
+    spec = {key: artifact[key] for key in ("version", "artifact_url", "sha256")}
+    inventory = {"schema_version": 1, "version": version, "platform": artifact_platform,
+                 "files": [{"path": "rootine-host-agent", "sha256": spec["sha256"]}]}
+    request = {"operation": "update", "inventory": inventory, **spec}
+    return request
 
 
 @asynccontextmanager
@@ -138,17 +148,10 @@ class AgentUpdateJobs:
         try:
             receipt = await asyncio.wait_for(self.gateway.request(
                 agent, {"operation": "update_receipt", "job_id": job}, expected=session), min(5, self.timeout))
-            if (not isinstance(receipt, dict) or set(receipt) not in (
-                    {"job_id","version","sha256","status"}, {"job_id","version","sha256","status","previous_sha256"})
-                    or receipt["job_id"] != job or receipt["version"] != candidate or receipt["sha256"] != digest):
-                return False
-            outcome = receipt["status"]
-            if outcome not in ("succeeded","rolled_back","rollback_failed","failed_before_switch"):
+            outcome = receipt_outcome(receipt, job, candidate, digest)
+            if outcome is None:
                 return False
             if outcome in ("succeeded", "rolled_back"):
-                if outcome == "rolled_back" and (not isinstance(receipt.get("previous_sha256"), str)
-                       or not re.fullmatch(r"[a-f0-9]{64}", receipt["previous_sha256"])):
-                    return False
                 # Native receipt query checked the actual executing binary digest.
                 # Independently confirm the authenticated session's exact restored/updated version and platform.
                 health = await asyncio.wait_for(self.gateway.request(
@@ -220,10 +223,8 @@ class AgentUpdateJobs:
                 artifact = await asyncio.to_thread(self.cache.resolve, version, artifact_platform)
                 if artifact["version"] != version:
                     raise ValueError("Unexpected artifact")
-                spec = {key: artifact[key] for key in ("version", "artifact_url", "sha256")}
-                inventory = {"schema_version": 1, "version": version, "platform": artifact_platform,
-                             "files": [{"path": "rootine-host-agent", "sha256": spec["sha256"]}]}
-                request = {"operation": "update", "inventory": inventory, **spec}
+                request = build_update_request(artifact, version, artifact_platform)
+                digest = request["sha256"]
                 _agent_operation(request)
                 if self.gateway.sessions.get(agent_id) is not original:
                     self._record(job, "failed_before_switch", "agent_session_changed_before_send")
@@ -245,7 +246,7 @@ class AgentUpdateJobs:
                     _agent_operation(request)
                     with self.db:
                         self.db.execute("INSERT INTO agent_update_receipt_expected VALUES (?,?,?,?,?,?,?)",
-                            (job, agent_id, version, spec["sha256"], before["version"], platform, int(time.time())))
+                            (job, agent_id, version, digest, before["version"], platform, int(time.time())))
                 self._record(job, "awaiting_reconnect")
                 sent = True
                 try:
@@ -256,39 +257,8 @@ class AgentUpdateJobs:
                 except HostClientError:
                     # The old process can disappear after accepting but before replying.
                     pass
-                checked = None
-                next_receipt = 0.0
-                async with asyncio.timeout(self.timeout):
-                    while True:
-                        replacement = self.gateway.sessions.get(agent_id)
-                        if receipt_capable and replacement is not None and time.monotonic() >= next_receipt:
-                            next_receipt = time.monotonic() + min(1, max(self.poll, self.timeout / 4))
-                            if await self._read_receipt(job, replacement):
-                                return
-                        if replacement is not None and replacement is not original and replacement is not checked:
-                            try:
-                                after = await self.gateway.request(agent_id, {"operation": "health"},
-                                                                   expected=replacement)
-                            except HostClientError:
-                                after = {}
-                            if version_health(after):
-                                checked = replacement
-                            if checked is replacement and after["version"] == version and after["platform"] == platform:
-                                try:
-                                    confirmation = await self.gateway.request(agent_id, {
-                                        "operation": "update_confirm", "version": version, "sha256": spec["sha256"],
-                                    }, expected=replacement)
-                                except HostClientError:
-                                    confirmation = None
-                                if not receipt_capable:
-                                    if confirmation == {"status": "confirmed", "version": version}:
-                                        self._record(job, "succeeded")
-                                    else:
-                                        self._record(job, "unconfirmed", "update_confirmation_not_acknowledged")
-                                    return
-                                # The replacement acknowledgement is necessary for the native updater,
-                                # not proof it committed: wait for the worker's terminal receipt.
-                        await asyncio.sleep(self.poll)
+                await self._await_reconnect(job, agent_id, version, original, platform,
+                                            digest, receipt_capable)
         except asyncio.CancelledError:
             self._record(job, "unconfirmed" if sent else "failed_before_switch", "gateway_interrupted")
             raise
@@ -297,6 +267,44 @@ class AgentUpdateJobs:
         except Exception:
             self._record(job, "unconfirmed" if sent else "failed_before_switch",
                          "update_result_unknown" if sent else "update_prerequisite_unavailable")
+
+    async def _await_reconnect(self, job, agent_id, version, original, platform, digest, receipt_capable):
+        """Confirm the replacement session; native terminal evidence remains authoritative."""
+        from .host_client import HostClientError
+
+        checked = None
+        next_receipt = 0.0
+        async with asyncio.timeout(self.timeout):
+            while True:
+                replacement = self.gateway.sessions.get(agent_id)
+                if receipt_capable and replacement is not None and time.monotonic() >= next_receipt:
+                    next_receipt = time.monotonic() + min(1, max(self.poll, self.timeout / 4))
+                    if await self._read_receipt(job, replacement):
+                        return
+                if replacement is not None and replacement is not original and replacement is not checked:
+                    try:
+                        after = await self.gateway.request(agent_id, {"operation": "health"},
+                                                           expected=replacement)
+                    except HostClientError:
+                        after = {}
+                    if version_health(after):
+                        checked = replacement
+                    if checked is replacement and after["version"] == version and after["platform"] == platform:
+                        try:
+                            confirmation = await self.gateway.request(agent_id, {
+                                "operation": "update_confirm", "version": version, "sha256": digest,
+                            }, expected=replacement)
+                        except HostClientError:
+                            confirmation = None
+                        if not receipt_capable:
+                            if confirmation == {"status": "confirmed", "version": version}:
+                                self._record(job, "succeeded")
+                            else:
+                                self._record(job, "unconfirmed", "update_confirmation_not_acknowledged")
+                            return
+                        # The replacement acknowledgement is necessary for the native updater,
+                        # not proof it committed: wait for the worker's terminal receipt.
+                await asyncio.sleep(self.poll)
 
 
 def update_actions(env):

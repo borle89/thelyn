@@ -25,6 +25,10 @@ from .docker import DockerError
 from .gitea import GiteaError
 from .tools import REGISTRY, Tool
 from .api_tools import bindings, discover, public_tools
+from .registered_invocation import (
+    execute_registered_handler, lookup_legacy_grant, project_successful_result,
+    resolve_semantic_invocation,
+)
 
 PROTOCOL_VERSION = "2025-06-18"
 MAX_LINE_BYTES = 1024 * 1024
@@ -276,67 +280,14 @@ class Server:
         ):  # argument-bearing tools must validate their complete typed input
             self._audit("tools/call", name, "invalid-arguments", {"error_code": error_catalog.INVALID_REQUEST})
             return error_catalog.tool_error("unexpected arguments", error_catalog.INVALID_REQUEST)
-        file_effect = None
-        if self.invocation_policy is not None:
-            from .policy_runtime import Outcome, PolicyStateError
-
-            try:
-                if binding is None or parameters is None:
-                    raise PolicyStateError("canonical operation unavailable")
-                policy_request = self.invocation_policy.request(binding, parameters)
-                if binding.id == "host-agent.file_write":
-                    from dataclasses import replace
-                    from .host_client import discover_file_effect, HostClientError, _file_expected_target
-                    token = _file_expected_target.set(policy_request.target)
-                    try:
-                        file_effect = discover_file_effect(parameters["target"], parameters["path"])
-                    except HostClientError as exc:
-                        raise PolicyStateError(str(exc)) from exc
-                    finally:
-                        _file_expected_target.reset(token)
-                    policy_request = replace(policy_request, actions=("file." + file_effect,))
-                if (consumed_approval is not None
-                        and not consumed_approval.covers(
-                            policy_request, int(self.invocation_policy.adapter.store.clock()))):
-                    self._audit("tools/call", name, "approval-denied")
-                    return {"isError": True, "content": [{"type": "text",
-                            "text": "approved operation no longer matches"}]}
-                decision = self.invocation_policy.adapter.decide(policy_request,
-                    consumed_approval=consumed_approval, operator_deliberate=operator_deliberate)
-            except (PolicyStateError, ValueError, OSError):
-                self._audit("tools/call", name, "approval-unavailable")
-                return {"isError": True, "content": [{"type": "text", "text": "action policy unavailable"}]}
-            if decision is not Outcome.ALLOW:
-                asking = decision is Outcome.ASK
-                self._audit("tools/call", name, "approval-denied" if asking else "denied")
-                if asking and self.semantic_approval_queue is not None and consumed_approval is None:
-                    from .semantic_approvals import ContinuationError
-
-                    try:
-                        job_id = self.semantic_approval_queue.park(policy_request, parameters)
-                    except (ContinuationError, ApprovalError, ValueError, OSError):
-                        return {"isError": True, "content": [{"type": "text", "text": "approval unavailable"}]}
-                    return {"isError": True, "content": [{"type": "text",
-                            "text": json.dumps({"status": "approval required", "job_id": job_id})}]}
-                return {"isError": True, "content": [{"type": "text",
-                        "text": "approval required" if asking else "operation forbidden"}]}
-        # Existing grant checks remain independent and unchanged.
-        grant = None
-        ref: dict[str, str] | None = None  # per-call correlation for approval-gated calls
-        if tool.approval_class is not None:
-            ref = {"call": secrets.token_hex(8)}
-            # Identity is the server-side one; absent or unknown store/grant -> same refusal.
-            try:
-                if self.approvals is not None:
-                    grant = self.approvals.find(self.identity, name, tool.approval_class, args)
-                    if grant is not None:
-                        ref = {"call": ref["call"], "grant": grant.id}  # type: ignore[index]
-            except ApprovalError:
-                self._audit("tools/call", name, "approval-unavailable", ref)
-                return {"isError": True, "content": [{"type": "text", "text": "approval required"}]}
-            if grant is None:
-                self._audit("tools/call", name, "approval-denied", ref)
-                return {"isError": True, "content": [{"type": "text", "text": "approval required"}]}
+        policy_request, file_effect, refusal = resolve_semantic_invocation(
+            self, name, binding, parameters, consumed_approval=consumed_approval,
+            operator_deliberate=operator_deliberate)
+        if refusal is not None:
+            return refusal
+        grant, ref, refusal = lookup_legacy_grant(self, name, tool, args)
+        if refusal is not None:
+            return refusal
         # Audit before action: no durable "authorized" record, no handler run.
         try:
             self._emit("tools/call", name, "authorized", ref)
@@ -363,49 +314,10 @@ class Server:
                 self._note_failure()
                 return error_catalog.tool_error("audit unavailable", error_catalog.SERVICE_UNAVAILABLE)
         try:
-            if name == "api_read" and args.get("provider") == "diagnosis":
-                from .diagnosis_targets import authorized_probes
-                from .triage_results import actor_context
-
-                def allowed_probe(legacy_name):
-                    probe = self.registry.get(legacy_name)
-                    return (probe is not None and probe.read_only and probe.approval_class is None
-                            and self._available(legacy_name, probe))
-
-                actor = safe_identity(self.identity)
-                with authorized_probes(allowed_probe), actor_context(actor if actor == self.identity else None):
-                    text = tool.handler(args)
-            else:
-                if file_effect is not None:
-                    from .host_client import _file_write_effect, _file_expected_target
-                    token = _file_write_effect.set(file_effect)
-                    target_token = _file_expected_target.set(policy_request.target)
-                    try:
-                        text = tool.handler(args)
-                    finally:
-                        _file_write_effect.reset(token)
-                        _file_expected_target.reset(target_token)
-                elif (self.invocation_policy is not None and binding is not None
-                      and binding.id in {"compose.compose_apply_stack", "compose.compose_update_service", "compose.compose_change_service_running", "compose.compose_restart_service", "compose.compose_remove_stack"}
-                      and policy_request.target and policy_request.target.startswith("remote-compose:")):
-                    from .policy_runtime import PolicyStateError
-                    from .host_client import _file_expected_target, _host_exec_pinned_agent
-                    current_request = self.invocation_policy.request(binding, parameters)
-                    if (current_request != policy_request
-                            or self.invocation_policy.adapter.decide(
-                                current_request, consumed_approval=consumed_approval,
-                                operator_deliberate=operator_deliberate) is not Outcome.ALLOW):
-                        raise PolicyStateError("Compose authorization changed")
-                    route = policy_request.target.split("|", 1)[0].removeprefix("remote-compose:")
-                    target_token = _file_expected_target.set(route)
-                    route_token = _host_exec_pinned_agent.set(route[6:] if route.startswith("agent:") else None)
-                    try:
-                        text = tool.handler(args)
-                    finally:
-                        _host_exec_pinned_agent.reset(route_token)
-                        _file_expected_target.reset(target_token)
-                else:
-                    text = tool.handler(args)
+            text = execute_registered_handler(
+                self, name, tool, args, binding=binding, parameters=parameters,
+                policy_request=policy_request, file_effect=file_effect,
+                consumed_approval=consumed_approval, operator_deliberate=operator_deliberate)
         except (ProxmoxAdminError, DockerError, GiteaError) as exc:
             # Only explicitly classified, fixed-message REST errors receive a
             # canonical code here; other provider error meanings need review.
@@ -432,16 +344,7 @@ class Server:
         except AuditError:
             self._note_failure()
             return error_catalog.tool_error("audit unavailable", error_catalog.UNKNOWN_OUTCOME)
-        if (binding is not None and parameters is not None and binding.id in {"compose.compose_update_service", "docker.check_container_update"}
-                and os.environ.get("HOMELAB_COMMANDER_WEBHOOK_OUTPUT_CONFIG")):
-            from .webhook_tune_compose import capture as capture_tune
-            capture_tune(binding, parameters, text)
-        # Optional History projection of numeric results already returned by
-        # these two successful manual read operations. Never invokes a probe
-        # or changes the existing audit/admission/result semantics.
-        if name in {"docker_stats_container", "proxmox_guest_usage"} and os.environ.get("HOMELAB_COMMANDER_HISTORY_DB"):
-            from .history_metrics import capture
-            capture(name, args, tool.input_schema, text)
+        project_successful_result(name, args, tool, binding, parameters, text)
         return {"isError": False, "content": [{"type": "text", "text": text}]}
 
     def invoke_operator(self, operation_id: str, parameters: dict) -> dict[str, Any] | None:

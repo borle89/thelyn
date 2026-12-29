@@ -131,3 +131,7 @@ that return only a truncated candidate report show an incomplete-list warning;
 the total is unknown until a compatible agent supplies all pages. Candidate
 pages describe the last successful local-cache check, not current repository
 state; package jobs still revalidate their selection before applying it.
+
+### Candidate provenance
+
+APT cache reads optionally add `origin` (known public repository hostname) and `category` for exactly the selected available version, using batched read-only `apt-cache policy` lookups. The categories are Linux, Proxmox, Docker, container and unknown. Repository hostnames are classified only when recognized; mixed sources, unknown sources, private URLs and failed lookups do not imply a category. DNF/APK currently have no verified repository provenance in this report and remain unknown. No lookup refreshes repository indexes or changes package jobs, policy, approvals or selections. Older agent reports remain accepted; missing metadata counts as unknown. Complete cached reports supply `category_counts` across all candidate pages, whereas truncated legacy reports omit global counts. Upgrade Core/Web before the host agent to accept the optional fields.

@@ -18,7 +18,7 @@ var packageManager = hostpackages.Manager
 var parsePackageCandidates = hostpackages.ParseCandidates
 var runPackageCommand = hostpackages.RunRead
 var checkPackages = hostpackages.Check
-var checkAllPackages = hostpackages.CheckLimit
+var checkAllPackages = hostpackages.CheckMetadataLimit
 
 func packageCheck(ctx context.Context, args map[string]json.RawMessage) map[string]any {
 	if len(args) > 2 {

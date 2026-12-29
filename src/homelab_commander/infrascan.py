@@ -11,6 +11,7 @@ from urllib.parse import quote
 from . import proxmox, proxmox_admin
 from .docker import DOCKER_TARGETS_ENV, Docker, DockerError, FULL_ID, read_docker_targets
 from .targets import target_context
+from .infrascan_paging import InventoryPage, collect_pages, _source_key, _source_digest, _global_token, _expand_cursor
 from .installation_inventory import INSTALL_HOST_PROFILE_ENV, read as read_installation_host
 
 MAX_PER_SOURCE = 256
@@ -195,87 +196,23 @@ def profile_sources_configured(env):
     return bool(env.get(INSTALL_HOST_PROFILE_ENV) or env.get("HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET"))
 
 
-def _source_key(source, target=None):
-    return source + "|" + (target or "")
-
-
-def _source_digest(key):
-    return hashlib.sha256(key.encode()).hexdigest()
-
-
-def _global_token(key, cursor, *, single=False):
-    # Source names can be very long, and inventory IDs include the same
-    # name again. Keep the token bounded by encoding only the identity
-    # digest and the source-local (kind, native ID) suffix.
-    if cursor and key != "host-agent.profiles|enrolled" and cursor.count("/") >= 2:
-        cursor = cursor.rsplit("/", 2)[-2] + "/" + cursor.rsplit("/", 1)[-1]
-    return json.dumps(["v2", _source_digest(key), cursor, single], separators=(",", ":"))
-
-
-def _expand_cursor(source, target, suffix):
-    if not suffix or source == "host-agent.profiles" or "/" not in suffix:
-        return suffix
-    provider, default = ("docker", "local") if source == "docker" else ("proxmox", "configured")
-    identity = quote(target, safe="") if target is not None else default
-    return f"{provider}/{identity}/{suffix}"
-
-
 def snapshot(environ: Mapping[str, str] | None = None, *, refresh_profiles=False, cursors=None, refresh_cursor="", global_cursor=""):
     """Read one inventory page per configured source, with continuation."""
-    cursors = {} if cursors is None else cursors
-    if not isinstance(cursors, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in cursors.items()):
-        raise ValueError("Invalid inventory cursor")
-    if not isinstance(refresh_cursor, str) or refresh_cursor and not refresh_profiles:
-        raise ValueError("Invalid profile refresh cursor")
-    global_position = None
-    compact = False
-    single = False
-    if global_cursor:
-        try:
-            global_position = json.loads(global_cursor)
-            if (isinstance(global_position, list) and len(global_position) == 4
-                    and global_position[0] == "v2" and isinstance(global_position[1], str)
-                    and re.fullmatch(r"[a-f0-9]{64}", global_position[1])
-                    and isinstance(global_position[2], str) and type(global_position[3]) is bool):
-                compact, single = True, global_position[3]
-                global_position = global_position[1:3]
-            elif (not isinstance(global_position, list) or len(global_position) != 2
-                  or not all(isinstance(value, str) for value in global_position)):
-                raise ValueError
-        except (ValueError, TypeError):
-            raise ValueError("Invalid global inventory cursor") from None
-    if global_position and cursors:
-        raise ValueError("Conflicting inventory cursors")
-    continuing = bool(cursors) or bool(global_position)
-    source_keys = []
-    global_needed = False
-    def wanted(source, target=None):
-        key = _source_key(source, target)
-        source_keys.append(key)
-        if global_position:
-            return (_source_digest(key) if compact else key) == global_position[0]
-        return not global_needed and (not continuing or key in cursors)
-    def after(source, target=None):
-        if global_position:
-            return _expand_cursor(source, target, global_position[1]) if compact else global_position[1]
-        return cursors.get(_source_key(source, target), "")
+    page = InventoryPage(cursors=cursors, refresh_profiles=refresh_profiles,
+                         refresh_cursor=refresh_cursor, global_cursor=global_cursor)
     env = os.environ if environ is None else environ
-    from .web_progress import inventory
-    class Sources(list):
-        def append(self, source):
-            nonlocal global_needed
-            super().append(source)
-            inventory(self)
-            if not global_position:
-                pending = {_source_key(s["source"], s.get("target")): s["next_cursor"]
-                           for s in self if "next_cursor" in s}
-                global_needed = (len(json.dumps(self).encode()) > 2_900_000 or
-                                 len(json.dumps(pending).encode()) > 6000)
-    sources = Sources()
+    _read_configured_sources(env, page, refresh_profiles=refresh_profiles, refresh_cursor=refresh_cursor)
+    return page.result()
+
+
+def _read_configured_sources(env, page, *, refresh_profiles, refresh_cursor):
+    """Traverse configured sources in their established order."""
+    wanted, after = page.wanted, page.after
+    continuing = page.continuing
     if profile_sources_configured(env) and wanted("installation.host", "local"):
-        sources.append(_installation_host_source(env))
+        page.append(_installation_host_source(env))
     if env.get("HOMELAB_COMMANDER_AGENT_GATEWAY_SOCKET") and wanted("host-agent.profiles", "enrolled"):
-        sources.append(_agent_profile_source(env, refresh=refresh_profiles and (not continuing or bool(refresh_cursor)),
+        page.append(_agent_profile_source(env, refresh=refresh_profiles and (not continuing or bool(refresh_cursor)),
                                             cursor=after("host-agent.profiles", "enrolled"), refresh_cursor=refresh_cursor))
     if env.get(DOCKER_TARGETS_ENV):
         for name, target, aliases in _docker_inventory_targets(read_docker_targets(env)):
@@ -285,112 +222,48 @@ def snapshot(environ: Mapping[str, str] | None = None, *, refresh_profiles=False
                 source = _source("docker", lambda: Docker().list_containers(), target=name, cursor=after("docker", name))
             if aliases:
                 source["aliases"] = aliases
-            sources.append(source)
+            page.append(source)
     else:
         socket = env.get("HOMELAB_COMMANDER_DOCKER_SOCKET")
         if socket and wanted("docker"):
-            sources.append(_source("docker", lambda: Docker(socket).list_containers(), cursor=after("docker")))
+            page.append(_source("docker", lambda: Docker(socket).list_containers(), cursor=after("docker")))
     if env.get("HOMELAB_COMMANDER_PROXMOX_TARGETS_CONFIG"):
         for name, target in sorted(proxmox.configured_proxmox_targets(env).items()):
             with target_context("proxmox", target):
                 if wanted("proxmox.nodes", name):
-                    sources.append(_source("proxmox.nodes", lambda: json.loads(proxmox_admin.list_nodes({})), target=name, cursor=after("proxmox.nodes", name)))
+                    page.append(_source("proxmox.nodes", lambda: json.loads(proxmox_admin.list_nodes({})), target=name, cursor=after("proxmox.nodes", name)))
                 if wanted("proxmox.guests", name):
-                    sources.append(_source("proxmox.guests", proxmox.cluster_guest_rows, target=name, cursor=after("proxmox.guests", name)))
+                    page.append(_source("proxmox.guests", proxmox.cluster_guest_rows, target=name, cursor=after("proxmox.guests", name)))
     elif env.get("HOMELAB_COMMANDER_PROXMOX_CONFIG"):
         if wanted("proxmox.nodes"):
-            sources.append(_source("proxmox.nodes", lambda: json.loads(proxmox_admin.list_nodes({})), cursor=after("proxmox.nodes")))
+            page.append(_source("proxmox.nodes", lambda: json.loads(proxmox_admin.list_nodes({})), cursor=after("proxmox.nodes")))
         if wanted("proxmox.guests"):
-            sources.append(_source("proxmox.guests", proxmox.cluster_guest_rows, cursor=after("proxmox.guests")))
-    next_cursor = {_source_key(s["source"], s.get("target")): s["next_cursor"]
-                   for s in sources if "next_cursor" in s}
-    next_refresh = next((s.get("refresh", {}).get("next_cursor") for s in sources
-                         if s.get("refresh", {}).get("next_cursor")), None)
-    result = {"version": 1, "sources": sources, **({"next_cursor": next_cursor} if next_cursor else {}),
-              **({"next_refresh_cursor": next_refresh} if next_refresh else {})}
-    # Large fleets use a single source and row position rather than a map of
-    # every pending source. Small existing responses keep their original shape.
-    if global_position or global_needed or len(json.dumps(result).encode()) > 3_000_000 or len(json.dumps(next_cursor).encode()) > 6000:
-        if global_position and not sources:
-            raise ValueError("Inventory source continuation unavailable")
-        # A map continuation can return a prefix of its sources and retain
-        # the unvisited map positions. Keep the pages already collected
-        # within the byte budget rather than querying them again later.
-        if cursors and len(sources) > 1:
-            for size in range(len(sources), 0, -1):
-                prefix = list(sources[:size])
-                remaining = dict(cursors)
-                for page in prefix:
-                    key = _source_key(page["source"], page.get("target"))
-                    remaining.pop(key, None)
-                    if page.get("next_cursor"):
-                        remaining[key] = page["next_cursor"]
-                if (len(json.dumps(prefix).encode()) <= 2_900_000
-                        and len(json.dumps(remaining).encode()) <= 6000):
-                    return {"version": 1, "sources": prefix,
-                            **({"next_cursor": remaining} if remaining else {}),
-                            **({"next_refresh_cursor": next_refresh} if next_refresh else {})}
-        if sources:
-            selected = {**sources[0]}
-            key = _source_key(selected["source"], selected.get("target"))
-            # A single large source is also split by bytes, not just row count.
-            if len(json.dumps(selected).encode()) > 2_900_000:
-                all_items = selected["items"]
-                revision = selected.get("page_revision") or hashlib.sha256(
-                    json.dumps(all_items, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-                lo, hi = 0, len(all_items)
-                while lo < hi:
-                    mid = (lo + hi + 1) // 2
-                    if len(json.dumps({**selected, "items": all_items[:mid]}).encode()) <= 2_900_000:
-                        lo = mid
-                    else:
-                        hi = mid - 1
-                if lo == 0:
-                    raise ValueError("Individual inventory record exceeds response size")
-                selected["items"] = all_items[:lo]
-                selected["status"] = "partial"
-                selected["truncated"] = True
-                selected["evidence_partial"] = sources[0].get("evidence_partial", sources[0]["status"] == "partial" and not sources[0]["truncated"])
-                selected["page_revision"] = revision
-                last = selected["items"][-1]
-                selected["next_cursor"] = last["native_id"] if key == "host-agent.profiles|enrolled" else last["id"]
-            # A continuation map already represents the exact outstanding
-            # sources and their prior row positions. When this response grows
-            # too large, resume only the selected source globally and retain
-            # all untouched map entries. Never restart peers at their beginning.
-            pending_map = ({k: v for k, v in cursors.items() if k != key}
-                           if cursors else {})
-            scoped = single or bool(cursors)
-            if selected.get("next_cursor"):
-                token = _global_token(key, selected["next_cursor"], single=scoped)
-            elif scoped:
-                token = None
-            else:
-                index = source_keys.index(key) + 1
-                token = _global_token(source_keys[index], "") if index < len(source_keys) else None
-            refresh_report = next((s.get("refresh") for s in sources if isinstance(s.get("refresh"), dict)), None)
-            result = {"version": 1, "sources": [selected],
-                      **({"profile_refresh": refresh_report} if refresh_report is not None else {}),
-                      **({"next_global_cursor": token} if token else {}),
-                      **({"next_cursor": pending_map} if pending_map else {}),
-                      **({"next_refresh_cursor": next_refresh} if next_refresh else {})}
-    return result
-
+            page.append(_source("proxmox.guests", proxmox.cluster_guest_rows, cursor=after("proxmox.guests")))
 
 def collect_inventory(read, *, refresh=False):
     """Collect every inventory page for Web and History without silent loss."""
     from . import web_progress
     callback = web_progress.current_callback()
-    def read_page(request):
+    def read_page(request, *, initial=False):
         if callback is None:
             return read(request)
-        # Page-local counts cannot be combined without the actual identities.
-        with web_progress.observe(lambda event: callback(event) if "counts" not in event else None):
+        forwarded = False
+        def progress(event):
+            nonlocal forwarded
+            # Only the bounded retained prefix of the initial page can be shown
+            # before its response. Other page-local counts are not aggregates.
+            if "counts" not in event:
+                callback(event)
+            elif initial and not forwarded and event.get("retained_prefix") is True:
+                forwarded = True
+                callback({k: v for k, v in event.items() if k != "retained_prefix"})
+        with web_progress.observe(progress):
             return read(request)
     def publish(sources, *, pending=False):
         totals, incomplete = web_progress.counts(sources)
         web_progress.emit(counts=totals, incomplete=incomplete or pending)
-    result = read_page({"operation": "infrascan.snapshot", "parameters": {"refresh_profiles": True} if refresh else {}})
+    result = read_page({"operation": "infrascan.snapshot", "parameters": {"refresh_profiles": True} if refresh else {}},
+                       initial=True)
     refresh_summary = result.get("profile_refresh") or next(
         (source.get("refresh") for source in result["sources"]
          if source["source"] == "host-agent.profiles" and isinstance(source.get("refresh"), dict)), None)
@@ -432,73 +305,4 @@ def collect_inventory(read, *, refresh=False):
     if not result.get("next_cursor") and not result.get("next_global_cursor"):
         return result
 
-    combined = {}
-    seen_global = set()
-
-    def add_page(page, expected=None):
-        received = set()
-        for source in page["sources"]:
-            key = _source_key(source["source"], source.get("target"))
-            if key in received or (expected is not None and key not in expected):
-                raise ValueError("Invalid inventory source continuation")
-            received.add(key)
-            if key not in combined:
-                combined[key] = {**source, "items": list(source["items"])}
-                continue
-            old = combined[key]
-            if source["status"] == "unavailable":
-                old.update(status="partial", truncated=True, evidence_partial=True)
-                old.pop("next_cursor", None)
-                continue
-            old["items"].extend(source["items"])
-            partial = (old.get("evidence_partial", False) or source.get("evidence_partial", False)
-                       or (old["status"] == "partial" and not old.get("truncated", False))
-                       or (old.get("page_revision") is not None and source.get("page_revision") is not None
-                           and old["page_revision"] != source["page_revision"]))
-            old.update(truncated=source["truncated"], evidence_partial=partial,
-                       status="partial" if partial or source["status"] == "partial" else "complete")
-            old.pop("next_cursor", None)
-            if "next_cursor" in source:
-                old["next_cursor"] = source["next_cursor"]
-        return received
-
-    add_page(result)
-    cursor = result.get("next_cursor", {})
-    global_next = result.get("next_global_cursor")
-    while cursor or global_next:
-        if global_next:
-            if not isinstance(global_next, str) or global_next in seen_global:
-                raise ValueError("Invalid global inventory continuation")
-            seen_global.add(global_next)
-            page = read_page({"operation": "infrascan.snapshot", "parameters": {"global_cursor": global_next}})
-            add_page(page)
-            if page.get("next_cursor"):
-                raise ValueError("Unexpected map on global inventory continuation")
-            global_next = page.get("next_global_cursor")
-        else:
-            page = read_page({"operation": "infrascan.snapshot", "parameters": {"cursors": cursor}})
-            following = page.get("next_cursor", {})
-            received = add_page(page, expected=cursor)
-            if (any(key not in cursor or value < cursor[key] or
-                    (key in received and value == cursor[key])
-                    for key, value in following.items())
-                    or (following == cursor and not page.get("next_global_cursor"))):
-                raise ValueError("Invalid inventory continuation")
-            for key in set(cursor) - received - set(following):
-                combined[key].update(status="partial", truncated=True, evidence_partial=True)
-            cursor = following
-            global_next = page.get("next_global_cursor")
-        publish(list(combined.values()), pending=bool(cursor or global_next))
-
-    if isinstance(refresh_summary, dict):
-        for source in combined.values():
-            if source["source"] == "host-agent.profiles":
-                source["refresh"] = refresh_summary
-                if refresh_summary.get("status") != "completed":
-                    source["status"] = "partial"
-    for source in combined.values():
-        source.pop("next_cursor", None)
-        source.pop("page_revision", None)
-        source.pop("evidence_partial", None)
-    return {**{k: v for k, v in result.items() if k not in {"next_cursor", "next_global_cursor"}},
-            "sources": list(combined.values())}
+    return collect_pages(result, read_page, publish, refresh_summary)

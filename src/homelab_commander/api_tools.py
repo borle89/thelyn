@@ -3,7 +3,7 @@ import json
 import os
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 
 _LEGACY_MODULES = frozenset({"commander", "compose", "docker", "proxmox"})
@@ -206,10 +206,24 @@ def discover(registry_bindings, filters, available):
 
 
 
+class _APIResource(NamedTuple):
+    """Named view of the existing provider tuple, internal to API dispatch."""
+
+    description: str
+    handler: Callable[..., Any]
+    required: dict[str, Any]
+    optional: dict[str, Any]
+    validate: Callable[[dict[str, Any]], bool]
+
+    def schema(self):
+        return {"type": "object", "properties": {**self.required, **self.optional},
+                "required": list(self.required), "additionalProperties": False}
+
+
 def api_tools(tool_type, providers):
     by_provider = {
         provider: {
-            mode: {name: (description, fn, required, optional, validate)
+            mode: {name: _APIResource(description, fn, required, optional, validate)
                    for name, description, fn, required, optional, validate in operations}
             for mode, operations in modes.items() if operations
         }
@@ -222,10 +236,9 @@ def api_tools(tool_type, providers):
         return json.dumps({"providers": {
             name: {
                 mode: {
-                    resource: {"description": description,
-                               "parameters": {"type": "object", "properties": {**required, **optional},
-                                              "required": list(required), "additionalProperties": False}}
-                    for resource, (description, _, required, optional, _) in registered.items()
+                    resource: {"description": descriptor.description,
+                               "parameters": descriptor.schema()}
+                    for resource, descriptor in registered.items()
                 }
                 for mode, registered in modes.items()
             } for name, modes in chosen
@@ -248,11 +261,11 @@ def api_tools(tool_type, providers):
         def valid(arguments):
             match = route(arguments)
             return bool(match and isinstance(arguments["parameters"], dict)
-                        and match[4](arguments["parameters"]))
+                        and match.validate(arguments["parameters"]))
 
         def invoke(arguments):
             match = route(arguments)
-            return json.dumps(match[1](**arguments["parameters"]), ensure_ascii=True)
+            return json.dumps(match.handler(**arguments["parameters"]), ensure_ascii=True)
 
         supported = {"type": "string", "enum": sorted(name for name, modes in by_provider.items() if mode in modes)}
         return tool_type(name=f"api_{mode}",
@@ -262,12 +275,9 @@ def api_tools(tool_type, providers):
                              "required": ["provider", "resource", "parameters"], "additionalProperties": False},
                          handler=invoke, validate_arguments=valid, read_only=mode == "read",
                          operation_descriptors=tuple(
-                             (provider, resource, description, {
-                                 "type": "object", "properties": {**required, **optional},
-                                 "required": list(required), "additionalProperties": False,
-                             })
+                             (provider, resource, descriptor.description, descriptor.schema())
                              for provider, modes in by_provider.items()
-                             for resource, (description, _, required, optional, _) in modes.get(mode, {}).items()
+                             for resource, descriptor in modes.get(mode, {}).items()
                          ))
 
     provider = {"type": "string", "enum": sorted(by_provider)}

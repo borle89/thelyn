@@ -15,6 +15,8 @@ type Candidate struct {
 	Name      string `json:"name"`
 	Installed string `json:"installed_version"`
 	Available string `json:"available_version"`
+	Origin    string `json:"origin,omitempty"`
+	Category  string `json:"category,omitempty"`
 }
 
 var aptCandidate = regexp.MustCompile(`^([^ /]+)/(\S+)\s+(\S+)\s+\S+\s+\[upgradable from: (\S+)\]$`)
@@ -49,15 +51,15 @@ func ParseCandidates(manager, output string) []Candidate {
 		switch manager {
 		case "apt":
 			if m := aptCandidate.FindStringSubmatch(line); m != nil {
-				out = append(out, Candidate{m[1], m[4], m[3]})
+				out = append(out, Candidate{Name: m[1], Installed: m[4], Available: m[3]})
 			}
 		case "apk":
 			if m := apkCandidate.FindStringSubmatch(line); m != nil {
-				out = append(out, Candidate{m[1], m[2], m[3]})
+				out = append(out, Candidate{Name: m[1], Installed: m[2], Available: m[3]})
 			}
 		case "dnf":
 			if m := dnfCandidate.FindStringSubmatch(line); m != nil {
-				out = append(out, Candidate{m[1], "", m[2]})
+				out = append(out, Candidate{Name: m[1], Available: m[2]})
 			}
 		}
 	}
@@ -80,7 +82,7 @@ func RunRead(ctx context.Context, bin string, args ...string) (string, int) {
 }
 
 func Check(ctx context.Context, manager string, run Command) map[string]any {
-	return CheckLimit(ctx, manager, run, 100)
+	return CheckMetadataLimit(ctx, manager, run, 100)
 }
 
 // CheckLimit uses the same native cached parser for bounded UI reads and the

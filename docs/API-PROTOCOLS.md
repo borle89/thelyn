@@ -5,7 +5,7 @@ connections. Existing REST targets and dedicated FRITZ!Box TR-064 targets keep
 their existing configuration. The common API target registry uses the same
 operator-managed profile and credential references for these protocols.
 
-Open **API → New target** and select the protocol, endpoint, authentication and
+Open **API → New target**, choose the connection type first, and then set the endpoint, authentication and
 named operations. In the creation form, **Replace operations with selected sample** fills
 the operations field for the selected protocol; adapt the sample to your service.
 Changing protocol leaves the field untouched; only the explicit sample button

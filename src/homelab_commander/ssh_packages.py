@@ -6,6 +6,7 @@ import shlex
 import stat
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 from . import tune_candidates
 
@@ -46,7 +47,56 @@ def parse(manager_name, output):
     return rows
 
 
-def check(alias, profile, *, full=False):
+def _source_category(host):
+    if host == "download.docker.com":
+        return "docker"
+    if host in ("download.proxmox.com", "enterprise.proxmox.com"):
+        return "proxmox"
+    if host in ("deb.debian.org", "security.debian.org", "archive.debian.org",
+                "archive.ubuntu.com", "security.ubuntu.com") or host.endswith(".archive.ubuntu.com"):
+        return "linux"
+    return "unknown"
+
+
+def enrich_apt_policy(rows, output):
+    by_name = {}
+    for i, row in enumerate(rows):
+        by_name.setdefault(row["name"], []).append(i)
+    current, active, found = [], [], {}
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if not raw[0].isspace() and line.endswith(":"):
+            current, active = by_name.get(line[:-1], []), []
+            continue
+        fields = line.split()
+        if len(fields) == 3 and fields[0] == "***":
+            fields = fields[1:]
+        if len(fields) == 2 and re.fullmatch(r"-?[0-9]+", fields[1]):
+            active = [i for i in current if rows[i]["available_version"] == fields[0]]
+            continue
+        if len(fields) < 3 or not re.fullmatch(r"-?[0-9]+", fields[0]):
+            continue
+        try:
+            url = urlsplit(fields[1])
+            host = url.hostname
+        except ValueError:
+            continue
+        if url.scheme not in ("http", "https"):
+            if fields[1] == "/var/lib/dpkg/status":
+                continue
+            host = "unknown"
+        for i in active:
+            found.setdefault(i, set()).add((host or "unknown").lower())
+    for i, hosts in found.items():
+        categories = {_source_category(host) for host in hosts}
+        rows[i]["category"] = next(iter(categories)) if len(categories) == 1 else "unknown"
+        if all(_source_category(host) != "unknown" for host in hosts):
+            rows[i]["origin"] = ", ".join(sorted(hosts))
+
+
+def check(alias, profile, *, full=False, provenance=True):
     from . import host_client
 
     def run(command):
@@ -86,6 +136,20 @@ def check(alias, profile, *, full=False):
                 version, rc = run("rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' " + shlex.quote(row["name"]))
                 if rc == 0:
                     row["installed_version"] = version.strip()
+        if name == "apt" and provenance:
+            for offset in range(0, len(rows), 100):
+                batch = rows[offset:offset+100]
+                names = [shlex.quote(row["name"]) for row in batch
+                         if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9+.:_-]*", row["name"])]
+                if not names:
+                    continue
+                try:
+                    policy, rc = run("apt-cache policy " + " ".join(names))
+                    if rc == 0:
+                        enrich_apt_policy(batch, policy)
+                except (OSError, ValueError, UnicodeError, TimeoutError, host_client.subprocess.TimeoutExpired):
+                    # Candidate discovery remains useful when origin evidence is unavailable.
+                    continue
         report.update(status="checked_cached", packages=rows)
     except (OSError, ValueError, UnicodeError, TimeoutError, host_client.subprocess.TimeoutExpired):
         pass

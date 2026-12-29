@@ -53,6 +53,10 @@ _API_TARGET_STYLE = """
 .api-target-actions form { margin:0; padding:0; }
 .api-target-actions button.danger-link:not(.mobile-nav-control) { background:#b42318; border-color:#b42318; color:#fff; }
 #new-target > summary { cursor:pointer; font-weight:650; color:var(--accent); margin:.6rem 0; }
+.tune-candidate-group { margin:.6rem 0; }
+.tune-candidate-group > summary { cursor:pointer; font-weight:650; color:var(--accent); padding:.5rem 0; }
+.tune-candidate-table { max-width:100%; overflow-x:auto; }
+.tune-candidate-table td { overflow-wrap:anywhere; }
 """
 
 _web_lang = ContextVar("commander_web_lang", default="en")
@@ -401,165 +405,22 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
         except (OSError,ValueError):
             return {}
 
+    from .web_history_page import render_history
+
     def history_page(query):
-        from . import history
-        keys = ("source", "kind", "target", "actor", "outcome", "since", "until", "agent", "route", "format")
-        values = {key: items[0] for key, items in query.items() if key in keys}
-        if set(query) - (set(keys) | {"cursor"}) or any(
-                len(items) != 1 or len(items[0]) > (1000 if key == "cursor" else 200) for key, items in query.items()):
-            raise ValueError("invalid history filters")
-        for key in ("since", "until"):
-            if values.get(key) and history.stamp(values[key]) is None:
-                raise ValueError("invalid history timestamp")
-        identities = client_names()
-        requested_actor = values.get("actor", "")
-        # A registered OIDC client can have both its canonical and legacy actor ID.
-        # Resolve all matching stable IDs before the store applies pagination.
-        matches = tuple(ident for ident,(label,_) in (identities or {}).items()
-                        if requested_actor and not requested_actor.startswith(("ai:", "oidc:"))
-                        and label.casefold() == requested_actor.casefold())
-        next_cursor = None
-        kinds = []
-        if history_store_path:
-            from datetime import datetime, timedelta, timezone
-            from .history_store import Store
-            # A selected route or agent narrows the source scope, while the
-            # audit context stays visible as on the direct-source view.
-            selected = []
-            if values.get("agent"):
-                selected.append("agent:" + values["agent"])
-            if values.get("route"):
-                selected.append("webhook:" + values["route"])
-            if selected:
-                selected.append("commander")
-            filters = dict(values)
-            if not filters.get("since"):
-                filters["since"] = (datetime.now(timezone.utc) - timedelta(days=history.DEFAULT_DAYS)).isoformat()
-            try:
-                store = Store(history_store_path)
-                results, next_cursor = store.page(
-                    filters, cursor=query.get("cursor", [None])[0], sources=selected, actor_ids=matches)
-                kinds = store.event_kinds()
-                statuses = ["Persistent History: collected records only; source windows may be incomplete"]
-                try:
-                    coverage = store.collection_status()
-                except (OSError, sqlite3.Error):
-                    coverage = []
-                    statuses.append("Collection status unavailable")
-                if not any(row["source"] == "audit" for row in coverage):
-                    statuses.append("Audit collection: not yet checked")
-                for row in coverage:
-                    statuses.append(f'{row["source"]}: {row["status"]}; last checked: '
-                                    f'{row["checked_at"] or "unknown"}; last success: '
-                                    f'{row["last_success_at"] or "unknown"}')
-            except (OSError, sqlite3.Error):
-                results = []
-                statuses = ["Persistent History: unavailable"]
-            if next_cursor:
-                values["since"] = filters["since"]
-        else:
-            if "cursor" in query:
-                raise ValueError("History pagination requires a persistent store")
-            routes = _web_routes(current_catalog())
-            statuses = []
-            rows = []
-            try:
-                rows, status = history.audit(audit_path)
-            except (OSError, ValueError):
-                status = "unavailable"
-            statuses.append("Audit: " + status)
-            from .history_worker import discover
-            agent, route = values.get("agent"), values.get("route")
-            discovered_agents, discovered_routes, _, coverage = discover(os.environ)
-            agents = [agent] if agent else ([] if route else discovered_agents)
-            routes_to_read = [(route, values.get("format") or "-")] if route else ([] if agent else discovered_routes)
-            if "host-agent.observation_events" in routes:
-                for target in agents:
-                    try:
-                        page = read(dict(operation="host-agent.observation_events",
-                                         parameters={"target": target, "limit": 100}))
-                        rows.extend(history.observations(page, target))
-                        statuses.append("Agent observations: " + target + " (recent bounded records)")
-                    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-                        statuses.append("Agent observations: " + target + " unavailable")
-            if not agents or "host-agent.observation_events" not in routes:
-                statuses.append("Agent observations: no available configured source")
-            if "monitoring.events" in routes:
-                for name, fmt in routes_to_read:
-                    try:
-                        params = {"route": name, "limit": 100}
-                        gap = False
-                        if fmt != "-":
-                            params["source_format"] = fmt
-                        # Walk only bounded receipt pages. The persistent worker
-                        # remains the path for longer collected history.
-                        for _ in range(10):
-                            page = read(dict(operation="monitoring.events", parameters=params))
-                            gap = gap or page.get("cursor_expired") is True
-                            rows.extend(history.external(page))
-                            after = page.get("next_after")
-                            if after is None:
-                                break
-                            params["after"] = after
-                        statuses.append("External events: " + name + " " +
-                                        ("partial (bounded receipt pages)" if after is not None else "available") +
-                                        ("; receipts expired" if gap else ""))
-                    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-                        statuses.append("External events: " + name + " unavailable (legacy routes require format)")
-            if not routes_to_read or "monitoring.events" not in routes:
-                statuses.append("External events: no available configured route")
-            kinds = [row["kind"] for row in rows]
-            results, truncated = history.select(rows, values, actor_ids=matches)
-            if truncated:
-                statuses.append("Results limited to 200 rows")
-        def field(key, label):
-            if key == "actor":
-                from .actor_display import actor_label
-                # Submit names from UI suggestions; retain stable actor IDs in the store.
-                names = sorted({meta[0] for meta in (identities or {}).values()}, key=str.casefold)
-                options = "".join(f'<option value="{escape(name,quote=True)}"></option>' for name in names)
-                displayed = values.get(key, "")
-                if displayed.startswith(("ai:", "oidc:")):
-                    info = identities.get(displayed) if identities else None
-                    displayed = info[0] if info else actor_label(displayed, None, _t)
-                return (f'<p><label>{escape(label)} <input name="actor" list="known-client-identities" '
-                        f'value="{escape(displayed,quote=True)}"></label>'
-                        f'<datalist id="known-client-identities">{options}</datalist></p>')
-            return f'<p><label>{escape(label)} <input name="{key}" value="{escape(values.get(key, ""))}"></label></p>'
-        selected_kind = values.get("kind", "")
-        options = [f'<option value=""{" selected" if not selected_kind else ""}>{_t("All events", "Alle Ereignisse")}</option>']
-        for kind in history.kind_choices(kinds, selected_kind):
-            label = _t(*history.KIND_LABELS.get(kind, (kind, kind)))
-            options.append(f'<option value="{escape(kind)}"{" selected" if kind == selected_kind else ""}>{escape(label)}</option>')
-        kind_filter = (f'<p><label>{_t("Event type", "Ereignistyp")} <select name="kind">' +
-                       "".join(options) + '</select></label></p>')
-        simple = kind_filter + field("source", _t("Source", "Quelle")) + field("target", _t("Target", "Ziel"))
-        advanced_labels = (("actor", _t("Actor", "Akteur")), ("outcome", _t("Result", "Ergebnis")),
-                           ("since", _t("From (ISO-8601)", "Von (ISO-8601)")),
-                           ("until", _t("Until (ISO-8601)", "Bis (ISO-8601)")),
-                           ("agent", _t("Agent source", "Agent-Quelle")),
-                           ("route", _t("Webhook route", "Webhook-Route")),
-                           ("format", _t("Legacy webhook format", "Altes Webhook-Format")))
-        advanced = ('<details' + (' open' if any(values.get(k) for k,_ in advanced_labels) else '') +
-                    f'><summary>{_t("More filters", "Weitere Filter")}</summary>' +
-                    "".join(field(k,label) for k,label in advanced_labels) + '</details>')
-        form = ('<form action="/operator/history" method="get">' + simple + advanced +
-                f'<button type="submit">{_t("Filter", "Filtern")}</button> ' +
-                f'<a href="/operator/history">{_t("Reset to all events", "Alle Ereignisse anzeigen")}</a></form>')
-        from .history_trace import detail_link
-        items = "".join("<li>" + " · ".join(_actor_markup(row[key], identities) if key == "actor"
-                                              else escape(row[key] or "–") for key in history.FIELDS) +
-                        detail_link(row) + "</li>" for row in results)
-        note = "<p>" + _t("All recorded event types, newest first. Default time window: last 90 days. Change the time filters to inspect other retained events.",
-                            "Alle erfassten Ereignistypen, neueste zuerst. Standard-Zeitraum: letzte 90 Tage. Zeitfilter ändern, um weitere aufbewahrte Ereignisse zu sehen.") + "</p>"
-        status_html = "<ul>" + "".join("<li>" + escape(status) + "</li>" for status in statuses) + "</ul>"
-        paging = ('<p><a href="/operator/history?' + escape(urlencode({**values, "cursor": next_cursor})) +
-                  '">Next page</a></p>') if next_cursor else ""
-        trace_link = ('<p><a href="/operator/history/trace">Inventory coverage and monitoring incidents</a> · '
-                      '<a href="/operator/history/measurements">Retained measurements</a></p>') if history_store_path else ""
-        if outgoing_enabled:
-            trace_link += f'<p><a href="{web_outgoing_webhooks.PATH}">{_t("Outgoing webhook delivery history", "Zustellverlauf ausgehender Webhooks")}</a></p>'
-        return _subpage("History", note + form + trace_link + status_html + ('<ol class="audit-entries">' + items + '</ol>' if items else f'<p>{_t("No matching retained events.", "Keine passenden aufbewahrten Ereignisse.")}</p>') + paging)
+        return render_history(
+            query,
+            client_names=client_names,
+            history_store_path=history_store_path,
+            current_catalog=current_catalog,
+            audit_path=audit_path,
+            read=read,
+            outgoing_enabled=outgoing_enabled,
+            _actor_markup=_actor_markup,
+            _subpage=_subpage,
+            _t=_t,
+            _web_routes=_web_routes,
+        )
 
     local_enabled = isinstance(bootstrap, WebBootstrap) and isinstance(operator, BootstrapOperatorAuth)
     if isinstance(oidc, WebOIDC) and local_enabled:
@@ -648,7 +509,112 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
         from .web_policy import SCRIPT
         pages["/policy.js"] = ("application/javascript; charset=utf-8", SCRIPT.encode())
 
-    class Handler(BaseHTTPRequestHandler):
+    from .web_tune_routes import tune_handler
+    tune_routes = tune_handler(operator=operator, tune_actions=tune_actions,
+                               tune_package_worker=tune_package_worker,
+                               tune_package_apply=tune_package_apply, tune_apply=tune_apply,
+                               read=read, current_catalog=current_catalog, _t=_t, _subpage=_subpage, _web_routes=_web_routes)
+
+    from .web_approval_routes import approval_handler
+    approval_routes = approval_handler(
+        operator=operator,
+        issue_approval=issue_approval,
+        policy_pages=policy_pages,
+        _t=_t,
+        _subpage=_subpage,
+        _web_lang=_web_lang,
+    )
+    from .web_history_routes import history_handler
+    history_routes = history_handler(
+        history_store_path=history_store_path,
+        history_page=history_page,
+        audit_path=audit_path,
+        bootstrap=bootstrap,
+        client_names=client_names,
+        issue_approval=issue_approval,
+        _operator_page=_operator_page,
+        _subpage=_subpage,
+    )
+    from .web_inventory_routes import inventory_handler
+    inventory_routes = inventory_handler(
+        read=read,
+        live_jobs=live_jobs,
+        _t=_t,
+        _subpage=_subpage,
+        _AGENT_OVERVIEW=_AGENT_OVERVIEW,
+    )
+
+    from .web_auth_routes import auth_handler
+    auth_routes = auth_handler(
+        operator=operator,
+        oidc=oidc,
+        bootstrap=bootstrap,
+        local_enabled=local_enabled,
+        pages=pages,
+        ai_client_pages=ai_client_pages,
+        oidc_linked=oidc_linked,
+        BootstrapOperatorAuth=BootstrapOperatorAuth,
+        _SESSION_STATUS=_SESSION_STATUS,
+        _t=_t,
+        _subpage=_subpage,
+    )
+
+    from .web_agent_routes import agent_handler
+    agent_routes = agent_handler(
+        operator=operator,
+        issue_agent_install=issue_agent_install,
+        agent_overview=agent_overview,
+        web_agent_uninstall=web_agent_uninstall,
+        agent_install_enabled=agent_install_enabled,
+        agent_uninstall_enabled=agent_uninstall_enabled,
+        agent_update_enabled=agent_update_enabled,
+        invocation_policy=invocation_policy,
+        update_policy_bindings=update_policy_bindings,
+        agent_updates=agent_updates,
+        agent_uninstalls=agent_uninstalls,
+        _AGENT_COPY_PATH=_AGENT_COPY_PATH,
+        _AGENT_COPY_JS=_AGENT_COPY_JS,
+        _AGENT_INSTALL=_AGENT_INSTALL,
+        _AGENT_OVERVIEW=_AGENT_OVERVIEW,
+        _AGENT_QEMU_HELP=_AGENT_QEMU_HELP,
+        _AGENT_UPDATE=_AGENT_UPDATE,
+        _subpage=_subpage,
+        _t=_t,
+    )
+    from .web_release_routes import release_handler
+    release_routes = release_handler(
+        operator=operator,
+        channel_actions=channel_actions,
+        agent_overview_enabled=agent_overview_enabled,
+        releases_enabled=releases_enabled,
+        release_actions=release_actions,
+        current_catalog=current_catalog,
+        read=read,
+        _AGENT_OVERVIEW=_AGENT_OVERVIEW,
+        _subpage=_subpage,
+        _t=_t,
+        _web_routes=_web_routes,
+    )
+    from .web_settings_routes import settings_handler
+    settings_routes = settings_handler(
+        operator=operator,
+        openbao_actions=openbao_actions,
+        ai_client_pages=ai_client_pages,
+        push_enabled=push_enabled,
+        oidc=oidc,
+        oidc_linked=oidc_linked,
+        local_enabled=local_enabled,
+        bootstrap=bootstrap,
+        push_service=push_service,
+        _subpage=_subpage,
+        _t=_t,
+        _web_lang=_web_lang,
+    )
+
+    class Handler(
+        auth_routes, tune_routes, approval_routes, history_routes, inventory_routes,
+        agent_routes, release_routes, settings_routes, BaseHTTPRequestHandler,
+    ):
         def parse_request(self):
             _web_lang.set("en")
             web_shell.current_shell.set({})
@@ -717,69 +683,11 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             if self.command != "HEAD":
                 self.wfile.write(body)
 
-        def _browser_session_valid(self, *, touch=True):
-            cookies = self.headers.get_all("Cookie", [])
-            return bool(operator is not None and (
-                (oidc and oidc.valid(cookies))
-                or (bootstrap is not None and isinstance(operator, BootstrapOperatorAuth)
-                    and operator.sessions.username(cookies, touch=touch))))
 
-        def _operator_valid(self):
-            return bool(operator is not None and (
-                self._browser_session_valid()
-                or operator.valid(self.headers.get_all("Authorization", []))))
 
-        def _browser_login_target(self):
-            if operator is None:
-                return None
-            if local_enabled:
-                try:
-                    return "/login" if bootstrap.state() == "ready" else None
-                except WebBootstrapError:
-                    return None
-            return "/oidc/login" if oidc else None
 
-        def _browser_document(self):
-            """Only HTML document navigation uses interactive login redirects."""
-            if self.headers.get_all("Authorization", []):
-                return False
-            try:
-                url = urlsplit(self.path)
-                path = url.path
-            except ValueError:
-                return False
-            if path == _SESSION_STATUS or path in pages or path.endswith(".js"):
-                return False
-            if not (path.startswith("/operator/") or path in {
-                    "/", "/inventory", "/webhooks", "/api/providers", "/logout",
-                    "/oidc/logout", "/oidc/session"}):
-                return False
-            if path == "/operator/history":
-                try:
-                    if parse_qs(url.query, max_num_fields=16).get("format", [None])[0] not in {None, "html"}:
-                        return False
-                except ValueError:
-                    return False
-            accept = {part.split(";", 1)[0].strip().lower() for part in self.headers.get("Accept", "").split(",")}
-            if not accept.intersection({"text/html", "application/xhtml+xml"}):
-                return False
-            mode = self.headers.get("Sec-Fetch-Mode")
-            dest = self.headers.get("Sec-Fetch-Dest")
-            return mode in {None, "navigate"} and dest in {None, "document"}
 
-        def _login_redirect(self):
-            target = self._browser_login_target() if self._browser_document() else None
-            if not target:
-                return False
-            self._send(303, "text/plain; charset=utf-8", b"", location=target)
-            return True
 
-        def _require_operator(self):
-            if not self._operator_valid():
-                if not self._login_redirect():
-                    self._send(401, "text/plain; charset=utf-8", _t("Thelyn operator authentication required", "Thelyn-Betreiberanmeldung erforderlich").encode())
-                return False
-            return True
 
         def _dashboard(self):
             from .web_oidc import SESSION_COOKIE
@@ -837,211 +745,13 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 return
             self._send(200, "text/html; charset=utf-8", _subpage(title, content).encode())
 
-        def _header_versions(self):
-            from .web_header import versions
-            channel, _ = self._channel_status_cache if "_channel_status_cache" in self.__dict__ else self._release_channel_status()
-            snapshot = (self._agent_snapshot_cache if "_agent_snapshot_cache" in self.__dict__ else self._agent_overview_snapshot()) if agent_overview_enabled else {}
-            route = "/operator/tune/thelyn" if releases_enabled else "/operator/mcp-settings#update-channel"
-            return versions(channel, snapshot, __version__, _t, commander_route=route)
 
-        def _release_channel_status(self):
-            from .release_channels import channel_status
-            from .host_client import HostClientError
-            try:
-                value = (channel_actions["status"](), True) if channel_actions is not None else (channel_status("stable"), False)
-            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, HostClientError):
-                value = channel_status(None, state="unavailable"), False
-            self._channel_status_cache = value
-            return value
 
-        def _release_channel_card(self):
-            from .release_channels import CHANNELS
-            status, configured = self._release_channel_status()
-            unavailable = _t("No version available", "Keine Version verfügbar")
-            installed = status.get("installed") or _t("Unknown", "Unbekannt")
-            options = []
-            for key, title in zip(CHANNELS, ("Stable", "Beta")):
-                candidate = status.get("versions", {}).get(key)
-                version = candidate["version"] if candidate else unavailable
-                selected = " selected" if status["channel"] == key else ""
-                options.append(f'<option value="{key}"{selected}>{escape(title + " – " + version)}</option>')
-            disabled = "" if configured else " disabled"
-            return (f'<section id="update-channel" class="settings-card"><h2>{_t("Update channel", "Update-Kanal")}</h2>'
-                    f'<p>{_t("Installed version", "Installierte Version")}: {escape(installed)}</p>'
-                    f'<p role="status">{escape(web_tune_releases.public_channel_notice(status, _t))}</p>'
-                    '<form method="post" action="/operator/mcp-settings/channel">'
-                    f'<input type="hidden" name="csrf" value="{escape(operator.csrf)}">'
-                    f'<label>{_t("Public release channel", "Öffentlicher Release-Kanal")} <select name="channel"{disabled}>{"".join(options)}</select></label>'
-                    f'<button type="submit"{disabled}>{_t("Save channel", "Kanal speichern")}</button></form>'
-                    f'<p>{_t("Stable receives final releases; Beta receives published beta versions. Changing this setting does not install or downgrade anything.", "Stable enthält finale Versionen; Beta enthält veröffentlichte Betaversionen. Eine Änderung installiert nichts und löst kein Downgrade aus.")}</p></section>')
 
-        def _save_release_channel(self):
-            if not self._require_operator():
-                return
-            if channel_actions is None:
-                self.send_error(503)
-                return
-            from .release_channels import CHANNELS
-            from .host_client import HostClientError
-            try:
-                form = self._local_form(fields=("csrf", "channel"))
-                if not compare_digest(form["csrf"].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                if form["channel"] not in CHANNELS:
-                    raise ValueError
-            except (UnicodeError, ValueError, KeyError):
-                self.send_error(400)
-                return
-            try:
-                channel_actions["save"](form["channel"])
-            except (OSError, ValueError, sqlite3.Error, HostClientError):
-                self.send_error(503)
-                return
-            self._send(303, "text/plain", b"", location="/operator/mcp-settings#update-channel")
 
-        def _openbao_card(self, notice=None):
-            status = None
-            if openbao_actions is not None:
-                try:
-                    status = openbao_actions["status"]()
-                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
-                    pass
-            title = _t("Credential storage", "Credential-Speicher")
-            intro = _t("Choose where Thelyn keeps credentials for connected services.", "Wähle, wo Thelyn die Zugangsdaten für verbundene Dienste speichert.")
-            start = f'<section id="credential-storage" class="settings-card"><h2>{title}</h2><p>{intro}</p>'
-            if not isinstance(status, dict):
-                return start + f'<p>{_t("OpenBao configuration is unavailable.", "OpenBao-Konfiguration ist nicht verfügbar.")}</p></section>'
-            enabled = bool(status.get("enabled"))
-            configured = bool(status.get("token_configured"))
-            intern = "" if enabled else " selected"
-            external = " selected" if enabled else ""
-            csrf = f'<input type="hidden" name="csrf" value="{escape(operator.csrf)}">'
-            token_state = _t("Token configured. Leave empty to keep it.", "Token hinterlegt. Leer lassen, um ihn beizubehalten.") if configured else _t("No token configured.", "Kein Token hinterlegt.")
-            disabled = "" if enabled and configured else " disabled"
-            note = f'<p role="status">{escape(notice)}</p>' if notice else ""
-            storage_form = ""
-            if enabled and "store" in openbao_actions:
-                storage_form = (
-                    f'<h3>{_t("Save a credential", "Credential speichern")}</h3>'
-                    f'<p>{_t("Use a new reference for an OpenBao credential; existing local references are not automatically migrated.", "Nutze für ein OpenBao-Credential eine neue Referenz; vorhandene lokale Referenzen werden nicht automatisch migriert.")}</p>'
-                    '<form method="post" action="/operator/mcp-settings/openbao/store">' + csrf +
-                    f'<label>{_t("Credential reference", "Credential-Referenz")} <input name="reference" required{disabled}></label>'
-                    f'<label>{_t("Credential token", "Credential-Token")} <input type="password" name="value" autocomplete="new-password" required{disabled}></label>'
-                    f'<button type="submit"{disabled}>{_t("Store or update credential", "Credential speichern oder aktualisieren")}</button></form>')
 
-            internal_help = _t("Thelyn keeps credentials locally in protected credential files in its configuration. File permissions protect them; no separate encrypted vault or additional service is required. Protect the host and its backups.", "Thelyn speichert Zugangsdaten lokal in geschützten Credential-Dateien seiner Konfiguration. Dateiberechtigungen schützen sie; ein separater verschlüsselter Tresor ist nicht erforderlich. Schütze den Host und seine Backups.")
-            external_help = _t("OpenBao is a separate secret vault. Thelyn uses a dedicated token to store and retrieve credentials via HTTPS in the encrypted KV v2 store. Existing local credentials are not automatically moved. Save the settings before testing the connection.", "OpenBao ist ein separater Tresor für Zugangsdaten. Thelyn speichert und liest Credentials mit einem eigenen Token über HTTPS im verschlüsselten KV-v2-Speicher. Vorhandene lokale Zugangsdaten werden nicht automatisch verschoben. Speichere die Einstellungen vor dem Verbindungstest.")
-            test_form = (
-                '<div class="credential-openbao" data-credential-openbao>'
-                '<form method="post" action="/operator/mcp-settings/openbao/test">' + csrf +
-                f'<button type="submit"{disabled}>{_t("Test connection", "Verbindung testen")}</button></form>'
-                f'<p>{_t("The connection test uses saved settings. The token is never displayed.", "Der Verbindungstest nutzt die gespeicherten Einstellungen. Das Token wird nicht angezeigt.")}</p>' + storage_form + "</div>") if enabled else ""
-            return (start + note + '<form method="post" action="/operator/mcp-settings/openbao">'
-                    + csrf +
-                    f'<label>{_t("Storage", "Speicher")} <select name="enabled"><option value="0"{intern}>{_t("Built-in", "Intern")}</option><option value="1"{external}>OpenBao</option></select></label>'
-                    f'<p class="credential-internal" data-credential-internal>{internal_help}</p>'
-                    '<div class="credential-openbao" data-credential-openbao data-credential-fields>'
-                    f'<p>{external_help}</p>'
-                    f'<label>{_t("Server address", "Serveradresse")} <input type="url" name="address" value="{escape(status.get("address") or "")}" placeholder="https://bao.example.org"></label>'
-                    f'<label>{_t("Public CA / server certificate (optional)", "Öffentliches CA-/Serverzertifikat (optional)")} <textarea name="ca_certificate" rows="4" placeholder="-----BEGIN CERTIFICATE-----">{escape(status.get("ca_certificate") or "")}</textarea></label>'
-                    f'<p>{_t("Leave empty for a trusted HTTPS certificate (for example a reverse proxy with Let’s Encrypt). For a private CA or self-signed server, paste the public PEM certificate here. Replace it when renewed; clear the field to use system trust only. Never paste a private key.", "Bei einem vertrauenswürdigen HTTPS-Zertifikat (z. B. Reverse Proxy mit Let’s Encrypt) leer lassen. Bei privater CA oder selbstsigniertem Server das öffentliche PEM-Zertifikat einfügen. Bei Erneuerung ersetzen; zum Systemvertrauen zurückkehren: Feld leeren. Niemals einen privaten Schlüssel einfügen.")}</p>'
-                    f'<label>{_t("Access token", "Zugangstoken")} <input type="password" name="token" autocomplete="new-password"></label><p>{token_state}</p>'
-                    f'<label>{_t("KV v2 mount", "KV-v2-Mount")} <input name="mount" value="{escape(status.get("mount") or "")}" placeholder="secret"></label>'
-                    f'<label>{_t("Secret path", "Secret-Pfad")} <input name="path" value="{escape(status.get("path") or "")}" placeholder="thelyn"></label>'
-                    '</div>'
-                    f'<button type="submit">{_t("Save", "Speichern")}</button></form>'
-                    + test_form + '<script src="/credential-storage.js" defer></script></section>')
 
-        def _openbao_action(self, *, test=False, store=False):
-            if not self._require_operator():
-                return
-            if openbao_actions is None:
-                self.send_error(503)
-                return
-            try:
-                fields = ("csrf",) if test else (("csrf", "reference", "value") if store else ("csrf", "enabled"))
-                form = self._local_form(fields=fields, optional=("address", "mount", "path", "token", "ca_certificate") if not test and not store else (),
-                                        max_length=65536 if not test and not store else 8192)
-                if not compare_digest(form["csrf"].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                if not test and not store:
-                    if form["enabled"] not in {"0", "1"}:
-                        raise ValueError
-                    if form["enabled"] == "1" and not {"address", "mount", "path", "token"} <= form.keys():
-                        raise ValueError
-            except (UnicodeError, ValueError, KeyError):
-                self.send_error(400)
-                return
-            try:
-                if test:
-                    result = openbao_actions["test"]()
-                    if result.get("ok") is True:
-                        notice = _t("Connection successful.", "Verbindung erfolgreich.")
-                    elif result.get("reason") == "tls_certificate":
-                        notice = _t("TLS certificate verification failed. Check the server address and public CA/server certificate.", "TLS-Zertifikatsprüfung fehlgeschlagen. Prüfe Serveradresse und öffentliches CA-/Serverzertifikat.")
-                    else:
-                        notice = _t("Connection failed. Check the address, token and permissions.", "Verbindung fehlgeschlagen. Prüfe Adresse, Token und Berechtigungen.")
-                    self._settings_page(openbao_notice=notice)
-                    return
-                if store:
-                    result = openbao_actions["store"](form["reference"], form["value"])
-                    notice = _t("Credential stored.", "Credential gespeichert.") if result.get("ok") is True else _t("Credential could not be stored.", "Credential konnte nicht gespeichert werden.")
-                    self._settings_page(openbao_notice=notice)
-                    return
-                if form["enabled"] == "0":
-                    # Preserve the saved OpenBao configuration when selecting local storage.
-                    current = openbao_actions["status"]()
-                    openbao_actions["save"](enabled=False, address=current["address"], mount=current["mount"],
-                                            path=current["path"], token=None, ca_certificate=None)
-                else:
-                    openbao_actions["save"](enabled=True, address=form["address"], mount=form["mount"],
-                                            path=form["path"], token=form["token"] or None, ca_certificate=form.get("ca_certificate"))
-            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
-                self._settings_page(openbao_notice=_t("OpenBao settings or connection unavailable.", "OpenBao-Einstellungen oder Verbindung nicht verfügbar."))
-                return
-            self._send(303, "text/plain", b"", location="/operator/mcp-settings#credential-storage")
 
-        def _settings_page(self, openbao_notice=None):
-            lang = _web_lang.get()
-            if ai_client_pages is not None:
-                try:
-                    addresses = ai_client_pages.endpoint_settings(operator.csrf, lang)
-                except (OSError, ValueError):
-                    addresses = (f'<section id="endpoint-settings" class="settings-card"><h2>{_t("MCP addresses", "MCP-Adressen")}</h2>'
-                                 f'<p>{_t("Endpoint address management unavailable.", "Adressverwaltung nicht verfügbar.")}</p></section>')
-            else:
-                addresses = (f'<section id="endpoint-settings" class="settings-card"><h2>{_t("MCP addresses", "MCP-Adressen")}</h2>'
-                             f'<p>{_t("Endpoint address management is not configured in this installation.", "Die Verwaltung der Endpunktadressen ist in dieser Installation nicht eingerichtet.")}</p></section>')
-            activity = (f'<section class="settings-card"><h2>{_t("Operations", "Betrieb")}</h2><div class="setting-actions">'
-                        f'<a href="/operator/audit">Audit-Log</a><a href="/operator/history">History</a>')
-            if push_enabled:
-                activity += f'<a href="{web_push_ui.PATH}">{_t("Browser notifications", "Browser-Benachrichtigungen")}</a>'
-            activity += '</div></section>'
-            system = (f'<section id="system" class="settings-card settings-danger danger-zone"><div class="setting-row"><h2>System</h2>'
-                      f'<a class="danger-link" href="{web_uninstall.PATH}">{_t("Uninstall", "Deinstallation")}</a></div></section>')
-            self._send(200, "text/html; charset=utf-8", _subpage(_t("Settings", "Einstellungen"),
-                                                               addresses + self._release_channel_card() + self._openbao_card(openbao_notice) + activity + system).encode())
-
-        def _account_page(self):
-            user = f'<section id="account" class="settings-card"><h2>{_t("Account", "Konto")}</h2>'
-            if oidc is not None:
-                if oidc_linked():
-                    user += f'<p>{_t("Pocket ID is linked to this account.", "Pocket ID ist mit diesem Konto verknüpft.")}</p>'
-                else:
-                    user += ('<form method="post" action="/operator/oidc/link">'
-                             f'<input type="hidden" name="csrf" value="{escape(operator.csrf)}">'
-                             f'<button type="submit">{_t("Link Pocket ID", "Pocket ID verknüpfen")}</button></form>')
-            else:
-                user += f'<p>{_t("The existing operator access is active.", "Der bestehende Betreiberzugang ist aktiv.")}</p>'
-            if local_enabled:
-                user += (f'<div class="setting-row"><span>{_t("Account", "Konto")}: {escape(bootstrap.username() or "")}</span>'
-                         '<form method="post" action="/logout">'
-                         f'<input type="hidden" name="csrf" value="{escape(operator.csrf)}">'
-                         f'<button type="submit" class="account-logout">{_t("Sign out", "Abmelden")}</button></form></div>')
-            user += "</section>"
-            self._send(200, "text/html; charset=utf-8", _subpage(_t("Personal settings", "Persönliche Einstellungen"), user).encode())
 
         def _ssh_page(self, *, feedback=None, error=None):
             if not self._require_operator():
@@ -1090,12 +800,12 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 return
             try:
                 fields = parse_qs(query, strict_parsing=True, max_num_fields=3) if query else {}
-                if (set(fields) not in (set(), {"saved"}, {"kind", "target"}, {"kind", "target", "saved"})
+                if (set(fields) not in (set(), {"saved"}, {"new"}, {"kind", "target"}, {"kind", "target", "saved"})
                         or any(len(values) != 1 for values in fields.values())):
                     raise ValueError
                 kind, target = (fields.get(k, [None])[0] for k in ("kind", "target"))
                 kinds, title = target_views.get(path, (None, None))
-                body = render_headers(editor, operator.csrf, kind, target, saved=fields.get("saved") == ["1"],
+                body = render_headers(editor, operator.csrf, kind, target, create=fields.get("new", [None])[0], saved=fields.get("saved") == ["1"],
                                       translate=_t, language=_web_lang.get(), layout=_subpage,
                                       kinds=kinds, path=path, title=_t(*title) if title is not None else None)
             except (OSError, ValueError, TypeError, KeyError):
@@ -1103,61 +813,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 return
             self._send(200, "text/html; charset=utf-8", body.encode())
 
-        def _release_page(self):
-            if not self._require_operator():
-                return
-            status = None
-            try:
-                if releases_enabled:
-                    status = release_actions["status"]()
-            except (KeyError, TypeError, OSError, ValueError, sqlite3.Error):
-                pass
-            refresh_path = ("/operator/releases/refresh" if self.path == "/operator/releases" else
-                            web_tune_releases.PATH + "/refresh")
-            self_update = None
-            try:
-                if _web_routes(current_catalog()).get("self-update.status") == "operation_query":
-                    self_update = read({"operation":"self-update.status","parameters":{}})
-            except (OSError,ValueError,TypeError,KeyError,GiteaError,ProxmoxError,RestError):
-                self_update = {"status":"unavailable"}
-            body = web_tune_releases.render(status, operator.csrf, _t, agent_page=_AGENT_OVERVIEW,
-                                            refresh_path=refresh_path, self_update=self_update)
-            channel_status, _ = self._release_channel_status()
-            channel = {"stable": "Stable", "beta": "Beta"}.get(channel_status.get("channel"), _t("Unavailable", "Nicht verfügbar"))
-            body = (f'<p>{_t("Active public update channel", "Aktiver öffentlicher Update-Kanal")}: <strong>{escape(channel)}</strong> '
-                    f'<a href="/operator/mcp-settings#update-channel">{_t("Change", "Ändern")}</a></p>'
-                    f'<p role="status">{escape(web_tune_releases.public_channel_notice(channel_status, _t))}</p>' + body)
-            self._send(200, "text/html; charset=utf-8", _subpage(_t("Thelyn updates", "Thelyn-Updates"), body).encode())
 
-        def _refresh_releases(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 2048:
-                    raise ValueError
-                data = self.rfile.read(length)
-                if len(data) != length:
-                    raise ValueError
-                form = parse_qs(data.decode("utf-8"), strict_parsing=True, max_num_fields=1)
-                if set(form) != {"csrf"} or len(form["csrf"]) != 1 or not compare_digest(
-                        form["csrf"][0].encode("utf-8"), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-            except (ValueError, KeyError, TypeError):
-                self.send_error(400)
-                return
-            try:
-                release_actions["refresh"]()
-            except (OSError, ValueError, sqlite3.Error):
-                self.send_error(503)
-                return
-            self._send(303, "text/plain", b"", location=web_tune_releases.PATH
-                       if self.path == web_tune_releases.PATH + "/refresh" else "/operator/releases")
 
         def _uninstall_page(self):
             if not self._require_operator():
@@ -1359,21 +1015,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                     self._send(200, "application/javascript; charset=utf-8", web_agent_uninstall.SCRIPT)
                 return
             if agent_install_enabled and path in {_AGENT_INSTALL, _AGENT_COPY_PATH, _AGENT_QEMU_HELP}:
-                if url.query:
-                    self.send_error(400)
-                    return
-                if not self._require_operator():
-                    return
-                if path == _AGENT_COPY_PATH:
-                    self._send(200, "application/javascript; charset=utf-8", _AGENT_COPY_JS)
-                    return
-                if path == _AGENT_QEMU_HELP:
-                    title = _t("Set up QEMU Guest Agent", "QEMU Guest Agent einrichten")
-                    self._send(200, "text/html; charset=utf-8", _subpage(title, web_agent_install.qemu_help(_t)).encode())
-                    return
-                title = _t("Install a host agent", "Host-Agent installieren")
-                body = web_agent_install.form(operator.csrf, _AGENT_INSTALL, _AGENT_QEMU_HELP, _AGENT_COPY_PATH, _t)
-                self._send(200, "text/html; charset=utf-8", _subpage(title, body).encode(), allow_script=True)
+                self._agent_install_get(url, path)
                 return
             if path == "/language" and self.command == "GET":
                 choices = {"lang=en": ("en", "/"), "lang=de": ("de", "/"),
@@ -1491,21 +1133,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                     self._ai_client_page(section=_AI_CLIENT_PAGES[path])
                 return
             if policy_pages is not None and path == "/operator/approvals/content":
-                if not self._require_operator():
-                    return
-                try:
-                    query = parse_qs(url.query, strict_parsing=True, max_num_fields=1)
-                    if set(query) != {"job"} or len(query["job"]) != 1:
-                        raise ValueError
-                    content = policy_pages.content_preview(query["job"][0], _web_lang.get())
-                except (ValueError, KeyError, UnicodeError):
-                    self.send_error(400)
-                    return
-                if content is None:
-                    self.send_error(404)
-                else:
-                    self._send(200, "text/html; charset=utf-8",
-                               _subpage(_t("Requested file content", "Angeforderter Dateiinhalt"), content).encode())
+                self._approval_content(url, path)
                 return
             if policy_pages is not None and path in {"/operator/policy", "/operator/approvals"}:
                 if url.query:
@@ -1514,89 +1142,19 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                     self._policy_page(path)
                 return
             if path == "/operator/approvals/issue" and policy_pages is None and bootstrap is not None and issue_approval is not None:
-                if self._require_operator():
-                    form = (f'<p>{_t("This approval is valid once for these exact parameters. It does not execute the action.", "Diese Freigabe gilt einmal für genau diese Parameter. Der Vorgang wird nicht ausgeführt.")}</p>'
-                            '<form method="post" action="/operator/approvals/issue">'
-                            f'<input type="hidden" name="csrf" value="{escape(operator.csrf)}">'
-                            f'<p><label>{_t("Identity", "Identität")} <input name="principal" required maxlength="64"></label></p>'
-                            f'<p><label>{_t("Action", "Aktion")} <input name="action" required maxlength="160"></label></p>'
-                            f'<p><label>{_t("Class", "Klasse")} <select name="class"><option value="write">{_t("Write access", "Schreibzugriff")}</option>'
-                            f'<option value="destructive">{_t("Destructive access", "Destruktiver Zugriff")}</option></select></label></p>'
-                            '<p><label>Parameter (JSON) <textarea name="parameters" rows="5" required>{}</textarea></label></p>'
-                            f'<p><label>{_t("Valid for (seconds)", "Gültig für Sekunden")} <input name="ttl" type="number" min="1" max="86400" value="900" required></label></p>'
-                            f'<button type="submit">{_t("Grant one-time approval", "Einmalige Freigabe erteilen")}</button></form>')
-                    self._send(200, "text/html; charset=utf-8", _subpage(f"{_t('Grant approval', 'Freigabe erteilen')}", form).encode())
+                self._approval_issue_page(url, path)
                 return
             if path == "/operator/history/measurements" and operator is not None:
-                if not self._require_operator():
-                    return
-                if not history_store_path:
-                    self.send_error(404)
-                    return
-                from .history_store import Store
-                from .history_metrics import render
-                from .history import stamp
-                try:
-                    query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=8)
-                    keys = {"source", "target", "metric", "unit", "since", "until", "offset", "cursor"}
-                    if set(query) - keys or any(len(v) != 1 or len(v[0]) > (1000 if k == "cursor" else 200) for k, v in query.items()):
-                        raise ValueError("invalid measurement query")
-                    values = {k: v[0] for k, v in query.items()}
-                    if any(values.get(k) and stamp(values[k]) is None for k in ("since", "until")):
-                        raise ValueError("invalid measurement timestamp")
-                    body = render(Store(history_store_path), values)
-                    self._send(200, "text/html; charset=utf-8", _subpage("Retained measurements", body).encode())
-                except (ValueError, OverflowError):
-                    self.send_error(400)
-                except (OSError, sqlite3.Error):
-                    self.send_error(502)
+                self._history_measurements(url, path)
                 return
             if path in {"/operator/history/trace", "/operator/history/detail"} and operator is not None:
-                if not self._require_operator():
-                    return
-                if not history_store_path:
-                    self.send_error(404)
-                    return
-                from .history_store import Store
-                from .history_trace import render_trace, render_event_detail
-                try:
-                    store = Store(history_store_path)
-                    if path == "/operator/history/trace":
-                        query = parse_qs(url.query, strict_parsing=True, keep_blank_values=False, max_num_fields=1)
-                        if set(query) - {"page"} or any(len(values) != 1 for values in query.values()):
-                            raise ValueError("invalid trace query")
-                        page = int(query.get("page", ["1"])[0])
-                        body = render_trace(store, page=page)
-                    else:
-                        query = parse_qs(url.query, strict_parsing=True, keep_blank_values=False, max_num_fields=2)
-                        if set(query) != {"source", "key"} or any(len(v) != 1 or len(v[0]) > 200 for v in query.values()):
-                            raise ValueError("invalid detail query")
-                        body = render_event_detail(store, query["source"][0], query["key"][0])
-                        if body is None:
-                            self.send_error(404)
-                            return
-                    self._send(200, "text/html; charset=utf-8", _subpage("History details", body).encode())
-                except ValueError:
-                    self.send_error(400)
-                except (OSError, sqlite3.Error):
-                    self.send_error(502)
+                self._history_detail(url, path)
                 return
             if path == "/operator/history" and operator is not None:
-                if not self._require_operator():
-                    return
-                try:
-                    query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=11)
-                    self._send(200, "text/html; charset=utf-8", history_page(query).encode())
-                except ValueError:
-                    self.send_error(400)
+                self._history_overview(url, path)
                 return
             if path in {"/operator/audit", "/operator/approvals"} and operator is not None:
-                if url.query:
-                    self.send_error(400)
-                    return
-                if self._require_operator():
-                    link = path == "/operator/approvals" and bootstrap is not None and issue_approval is not None
-                    self._send(200, "text/html; charset=utf-8", _operator_page(path, audit_path, issue=link, identities=client_names()).encode())
+                self._audit_page(url, path)
                 return
             if incoming_enabled and path == web_incoming_webhooks.PATH:
                 if not self._require_operator():
@@ -1691,110 +1249,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 self._send(200, "text/html; charset=utf-8", _subpage(_t("Host Agents", "Host-Agenten"), f"<p>{_t('Host Agent data is not connected.', 'Host-Agentendaten sind nicht angebunden.')}</p>").encode())
                 return
             if path == "/inventory":
-                try:
-                    if self.command != "GET" or len(url.query) > 1024:
-                        raise ValueError
-                    query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=2)
-                    if set(query) - {"q", "refresh"} or any(len(v) != 1 for v in query.values()):
-                        raise ValueError
-                    search = query.get("q", [""])[0].strip()
-                    refresh = query.get("refresh", [""])[0]
-                    if refresh not in {"", "1"}:
-                        raise ValueError
-                    if len(search) > 120:
-                        raise ValueError
-                except ValueError:
-                    self.send_error(400)
-                    return
-                try:
-                    from .infrascan import collect_inventory
-                    snap = collect_inventory(read, refresh=bool(refresh))
-                    if refresh:
-                        web_progress.inventory(snap["sources"])
-                        live_jobs.remember_inventory(snap["sources"])
-                    parts = []
-                    labels = {"complete": f"{_t('Complete', 'Vollständig')}", "partial": f"{_t('Partial', 'Teilweise')}", "unavailable": f"{_t('Unreachable', 'Nicht erreichbar')}"}
-                    for src in snap["sources"]:
-                        source_titles = {"installation.host": _t("Thelyn installation OS", "Thelyn-Installationssystem"),
-                                         "host-agent.profiles": _t("Enrolled Host Agents", "Gekoppelte Host-Agenten")}
-                        title = escape(source_titles.get(src["source"], str(src["source"]))) + " · " + escape(str(src.get("target", "Standardziel")))
-                        def label(row):
-                            return str(row.get("name") or row["id"])
-                        matched = [row for row in src["items"] if not search or search.casefold() in
-                                   " ".join((label(row), str(row.get("id", "")), str(row.get("state", "")),
-                                             str(src.get("target", "")), str(src["source"]),
-                                             json.dumps(row.get("evidence", {}), ensure_ascii=False))).casefold()]
-                        def render(row):
-                            state_labels = {"observed": _t("Observed", "Erfasst"),
-                                            "stale": _t("Last known (stale)", "Letzter Stand (veraltet)"),
-                                            "unknown": _t("Not reported", "Nicht gemeldet")}
-                            state = state_labels.get(row.get("state"), str(row.get("state", "")))
-                            detail = ""
-                            if row.get("scope"):
-                                scope = {"installation-os": _t("Installation OS, not the underlying hypervisor", "Installationssystem, nicht der zugrunde liegende Hypervisor"),
-                                         "enrolled-agent": _t("Authenticated Agent profile", "Authentifiziertes Agentenprofil")}
-                                detail += f'<p>{escape(scope.get(row["scope"], str(row["scope"])))}</p>'
-                            if row.get("observed_at"):
-                                stamp = escape(str(row["observed_at"]))
-                                detail += f'<p>{_t("Observed at", "Erfasst am")}: <time data-local-time datetime="{stamp}">{stamp}</time></p>'
-                            evidence = row.get("evidence", {})
-                            fields = {
-                                "operating_system": _t("Operating system", "Betriebssystem"),
-                                "platform": _t("Architecture", "Architektur"),
-                                "logical_cpus": _t("Logical CPUs", "Logische CPUs"),
-                                "memory_bytes": _t("RAM", "Arbeitsspeicher"),
-                                "root_total_bytes": _t("Root filesystem capacity", "Kapazität Root-Dateisystem"),
-                                "runtimes": _t("Detected runtime executables", "Erkannte Laufzeit-Programme"),
-                                "package_managers": _t("Detected package managers", "Erkannte Paketmanager"),
-                            }
-                            for key, name in fields.items():
-                                if key not in evidence:
-                                    continue
-                                value = evidence[key]
-                                if value is None:
-                                    value = _t("Unknown", "Unbekannt")
-                                elif key in ("memory_bytes", "root_total_bytes") and type(value) is int:
-                                    value = f"{value / (1024 ** 3):.2f} GiB"
-                                elif isinstance(value, list):
-                                    value = ", ".join(str(item) for item in value) or _t("Not detected", "Nicht erkannt")
-                                detail += f'<p>{name}: {escape(str(value))}</p>'
-                            return "<li>" + escape(label(row)) + " · " + escape(state) + detail + "</li>"
-                        entries = "".join(render(row) for row in matched)
-                        status = labels.get(src["status"], f"{_t('Unknown', 'Unbekannt')}")
-                        if src.get("truncated"):
-                            status += f" · {_t('Results truncated', 'Ergebnis gekürzt')}"
-                        aliases = [escape(str(alias)) for alias in src.get("aliases", [])]
-                        alias_note = f"<p>{_t('Aliases:', 'Weitere Namen:')} " + ", ".join(aliases) + "</p>" if aliases else ""
-                        count = (_t("{count} of {total} entries", "{count} von {total} Einträgen").format(count=len(matched), total=len(src["items"]))
-                                 if search else _t("{count} entries", "{count} Einträge").format(count=len(matched)))
-                        notice = ""
-                        if src.get("reason") == "installation_host_evidence_unavailable":
-                            notice = f'<p>{_t("Installation host is not observed. No container information is substituted.", "Das Installationssystem wurde nicht erfasst. Container-Daten werden nicht als Ersatz ausgegeben.")}</p>'
-                        if src["source"] == "host-agent.profiles" and src["status"] == "complete" and not src["items"]:
-                            notice = f'<p><a href="{_AGENT_OVERVIEW}">{_t("No Host Agents enrolled.", "Keine Host-Agenten gekoppelt.")}</a></p>'
-                        if isinstance(src.get("refresh"), dict):
-                            result = src["refresh"]
-                            if result.get("status") == "in_progress":
-                                notice += f'<p role="status">{_t("Profile refresh is already running.", "Profilaktualisierung läuft bereits.")}</p>'
-                            else:
-                                if result.get("status") != "completed":
-                                    notice += f'<p role="status">{_t("Profile refresh is incomplete; some agents remain unprocessed.", "Profilaktualisierung ist unvollständig; einige Host-Agenten wurden nicht bearbeitet.")}</p>'
-                                refresh_note = _t("Profiles refreshed: {updated} of {attempted}; {unconfirmed} not confirmed.",
-                                                  "Profile aktualisiert: {updated} von {attempted}; {unconfirmed} nicht bestätigt.")
-                                notice += f'<p role="status">{escape(refresh_note.format(updated=result.get("updated"), attempted=result.get("attempted"), unconfirmed=result.get("unconfirmed")))}</p>'
-                                if result.get("additional"):
-                                    notice += f'<p>{_t("Additional agents remain to be refreshed.", "Weitere Host-Agenten müssen noch aktualisiert werden.")}</p>'
-                        parts.append(f"<section><h2>{title}</h2><p>{status} · {count}</p>{alias_note}{notice}<ul>{entries}</ul></section>")
-                    refresh_button = (f'<button type="submit" name="refresh" value="1">{_t("Start scan", "Scan starten")}</button>'
-                                      if snap["sources"] else "")
-                    form = ('<section><form action="/inventory" method="get">'
-                            f'<label>{_t("Search inventory", "Inventar durchsuchen")} <input name="q" maxlength="120" value="{escape(search)}"></label> '
-                            f'<button type="submit">{_t("Search", "Suchen")}</button> {refresh_button} <a href="/inventory">{_t("Reset", "Zurücksetzen")}</a></form></section>')
-                    body = _subpage(f"{_t('InfraScan inventory', 'InfraScan-Inventar')}", form + web_progress.inventory_summary(snap["sources"], _t, confirmed=live_jobs.last_inventory()) + ("".join(parts) or f"<p>{_t('No sources configured.', 'Keine Quellen konfiguriert.')}</p>")).encode()
-                except (KeyError, ValueError, IndexError, TypeError, OSError, subprocess.SubprocessError):
-                    self.send_error(502)
-                    return
-                self._send(200, "text/html; charset=utf-8", body)
+                self._inventory_page(url, path)
                 return
             if path == "/api/read":
                 try:
@@ -1832,983 +1287,32 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
         def _method(self):
             self._send(405, "text/plain; charset=utf-8", _t("Method not allowed", "Methode nicht erlaubt").encode(), allow="GET, HEAD")
 
-        def _setup(self):
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 8192:
-                    raise ValueError
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise ValueError
-                form = parse_qs(raw.decode("utf-8"), strict_parsing=True, keep_blank_values=True,
-                                max_num_fields=7, errors="strict")
-                required = {"csrf", "start", "new", "repeat"}
-                optional = {"username", "setup_local", "setup_local_manual"}
-                if not required <= set(form) <= required | optional or any(len(v) != 1 for v in form.values()):
-                    raise ValueError
-                if not compare_digest(form["csrf"][0].encode("utf-8"), operator.setup_csrf.encode()):
-                    self.send_error(403)
-                    return
-                if form["new"][0] != form["repeat"][0]:
-                    raise ValueError
-                username = form.get("username", ["operator"])[0]
-                selected = form.get("setup_local", [""])[0]
-                manual = form.get("setup_local_manual", [""])[0]
-                if ai_client_pages is None and (selected or manual):
-                    raise ValueError
-                local_address = ai_client_pages.validate_setup_address(selected, manual) if ai_client_pages is not None else ""
-                if not bootstrap.complete_setup(form["start"][0], form["new"][0], username):
-                    self.send_error(403)
-                    return
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            except WebBootstrapError:
-                self.send_error(503)
-                return
-            location = "/"
-            if local_address:
-                try:
-                    if not ai_client_pages.save_setup_address(local_address):
-                        location = "/operator/mcp-settings#endpoint-settings"
-                except (OSError, sqlite3.Error):
-                    # Operator setup already succeeded; the address can be saved on Settings.
-                    location = "/operator/mcp-settings#endpoint-settings"
-            self._send(303, "text/plain; charset=utf-8", b"", location=location,
-                       cookies=(operator.sessions.begin(username),))
 
-        def _local_form(self, *, fields, optional=(), max_length=8192):
-            if (len(self.headers.get_all("Content-Length", [])) != 1
-                    or self.headers.get("Transfer-Encoding")
-                    or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                raise ValueError
-            length = int(self.headers["Content-Length"])
-            if not 0 < length <= max_length:
-                raise ValueError
-            raw = self.rfile.read(length)
-            if len(raw) != length:
-                raise ValueError
-            values = parse_qs(raw.decode("utf-8"), strict_parsing=True, keep_blank_values=True,
-                              max_num_fields=len(fields)+len(optional), errors="strict")
-            if not set(fields) <= values.keys() <= set(fields) | set(optional) or any(len(v) != 1 for v in values.values()):
-                raise ValueError
-            return {k: v[0] for k, v in values.items()}
 
-        def _local_login_page(self, *, invalid_credentials=False):
-            form = ('<form method="post" action="/login">'
-                    f'<input type="hidden" name="csrf" value="{escape(operator.setup_csrf)}">'
-                    f'<p><label>{_t("Username", "Benutzername")} <input name="username" autocomplete="username" required></label></p>'
-                    f'<p><label>{_t("Password", "Passwort")} <input type="password" name="password" autocomplete="current-password" required></label></p>'
-                    f'<p><label class="remember-session"><input type="checkbox" name="remember" value="1"><span>{_t("Remember me", "Angemeldet bleiben")}</span></label></p>'
-                    f'<button type="submit">{_t("Sign in", "Anmelden")}</button></form>')
-            if oidc_linked():
-                form += f'<p><a href="/oidc/login">{_t("Sign in with Pocket ID", "Mit Pocket ID anmelden")}</a></p>'
-            if invalid_credentials:
-                form = (f'<p class="login-error" role="alert">{_t("Incorrect username or password.", "Benutzername oder Passwort falsch.")}</p>' + form)
-            self._send(403 if invalid_credentials else 200, "text/html; charset=utf-8", _subpage(_t("Sign in", "Anmelden"), form).encode())
 
-        def _local_login(self):
-            try:
-                values = self._local_form(fields=("csrf", "username", "password"), optional=("remember",))
-                if (not compare_digest(values["csrf"].encode(), operator.setup_csrf.encode())
-                        or values.get("remember", "0") not in {"0", "1"}):
-                    self.send_error(403)
-                    return
-                if not bootstrap.verify_operator(values["password"], values["username"]):
-                    self._local_login_page(invalid_credentials=True)
-                    return
-            except (ValueError, UnicodeError, OSError, WebBootstrapError):
-                self.send_error(403)
-                return
-            try:
-                session = operator.sessions.begin(values["username"], values.get("remember") == "1")
-            except (OSError, WebBootstrapError):
-                self.send_error(503)
-                return
-            self._send(303, "text/plain", b"", location="/", cookies=(session,))
 
-        def _local_logout(self):
-            if not self._require_operator():
-                return
-            try:
-                values = self._local_form(fields=("csrf",))
-                if not compare_digest(values["csrf"].encode(), operator.csrf.encode()):
-                    raise ValueError
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(403)
-                return
-            try:
-                cookies = [operator.sessions.logout(self.headers.get_all("Cookie", []))]
-            except (OSError, WebBootstrapError):
-                self.send_error(503)
-                return
-            if oidc is not None:
-                cookies.append(oidc.logout(self.headers.get_all("Cookie", [])))
-            self._send(303, "text/plain", b"", location=(self._browser_login_target() if self._browser_document() else None) or "/", cookies=cookies)
 
-        def _oidc_get(self, path, query):
-            try:
-                if self.command != "GET" or bootstrap.state() != "ready":
-                    self.send_error(404)
-                    return
-                if path == "/oidc/session" and not query:
-                    if not self._require_operator():
-                        return
-                    form = ('<form method="post" action="/oidc/logout">'
-                            f'<input type="hidden" name="csrf" value="{escape(operator.csrf)}">'
-                            f'<button type="submit">{_t("Sign out of OIDC", "OIDC-Sitzung abmelden")}</button></form>')
-                    self._send(200, "text/html; charset=utf-8", _subpage(f"{_t('Operator sign-in', 'Betreiber-Anmeldung')}", form).encode())
-                    return
-                if path == "/oidc/login" and not query:
-                    url, flow_cookie = oidc.begin()
-                    self._send(303, "text/plain", b"", location=url, cookies=(flow_cookie,))
-                    return
-                if path != "/oidc/callback" or len(query) > 8192:
-                    self.send_error(400)
-                    return
-                values = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=4)
-                # Some providers echo the granted scope. It is not used to authorize the session.
-                if (not {"state", "code"} <= values.keys() <= {"state", "code", "iss", "scope"}
-                        or any(len(v) != 1 for v in values.values())
-                        or not values["state"][0] or not values["code"][0]
-                        or values.get("iss", [oidc.issuer])[0] != oidc.issuer):
-                    self.send_error(403)
-                    return
-                flow = cookie_value(self.headers.get_all("Cookie", []), FLOW_COOKIE)
-                if isinstance(oidc, WebOIDC):
-                    local_signed = local_enabled and bool(operator.sessions.username(self.headers.get_all("Cookie", []))
-                                                         or operator.valid(self.headers.get_all("Authorization", [])))
-                    session = oidc.finish(flow, values["state"][0], values["code"][0], allow_link=local_signed)
-                else:
-                    session = oidc.finish(flow, values["state"][0], values["code"][0])
-            except Exception:
-                # The provider or token library can raise several exception types.
-                # Never echo details, since they can contain credentials or tokens.
-                self.send_error(403)
-                return
-            self._send(303, "text/plain", b"", location="/",
-                       cookies=(session, cookie(FLOW_COOKIE, "", 0)))
 
-        def _oidc_link(self):
-            if not self._require_operator():
-                return
-            try:
-                values = self._local_form(fields=("csrf",))
-                if not compare_digest(values["csrf"].encode(), operator.csrf.encode()):
-                    raise ValueError
-                url, flow_cookie = oidc.begin(link=True)
-            except Exception:
-                self.send_error(403)
-                return
-            self._send(303, "text/plain", b"", location=url, cookies=(flow_cookie,))
 
-        def _oidc_logout(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 2048:
-                    raise ValueError
-                fields = parse_qs(self.rfile.read(length).decode(), strict_parsing=True, max_num_fields=1)
-                if set(fields) != {"csrf"} or len(fields["csrf"]) != 1 or not compare_digest(
-                        fields["csrf"][0].encode(), operator.csrf.encode()):
-                    raise ValueError
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(403)
-                return
-            headers = self.headers.get_all("Cookie", [])
-            cleared = [oidc.logout(headers)]
-            if local_enabled and operator.sessions.username(headers):
-                cleared.append(operator.sessions.logout(headers))
-            self._send(303, "text/plain", b"", location=(self._browser_login_target() if self._browser_document() else None) or "/", cookies=cleared)
 
-        def _issue_approval(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 32768:
-                    raise ValueError
-                fields = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True,
-                                  strict_parsing=True, max_num_fields=6)
-                if set(fields) != {"csrf", "principal", "action", "class", "parameters", "ttl"} or any(
-                        len(values) != 1 for values in fields.values()):
-                    raise ValueError
-                if not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                command = {k: fields[k][0] for k in ("principal", "action", "class")}
-                command["parameters"] = json.loads(fields["parameters"][0])
-                command["ttl"] = int(fields["ttl"][0])
-                if not isinstance(command["parameters"], dict):
-                    raise ValueError
-            except (ValueError, UnicodeError, OSError, RecursionError):
-                self.send_error(400)
-                return
-            try:
-                result = issue_approval(command)
-                content = (f'<p>{_t("One-time approval granted. The action was not executed.", "Einmalige Freigabe erteilt. Die Aktion wurde dadurch nicht ausgeführt.")}</p>'
-                           f'<p>{_t("Receipt:", "Beleg:")} <code>{escape(result["grant"])}</code></p>'
-                           f'<p><a href="/operator/approvals">{_t("Approval history", "Zur Freigabehistorie")}</a></p>')
-            except (ApprovalError, OSError, ValueError, TypeError, KeyError):
-                self.send_error(503)
-                return
-            self._send(200, "text/html; charset=utf-8", _subpage(f"{_t('Approval granted', 'Freigabe erteilt')}", content).encode())
 
-        def _issue_agent_install(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 2048:
-                    raise ValueError
-                fields = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True,
-                                  strict_parsing=True, max_num_fields=4)
-                if (not {"csrf", "agent_id"} <= set(fields)
-                        or set(fields) - {"csrf", "agent_id", "execution", "guest_id"}
-                        or any(len(v) != 1 for v in fields.values())):
-                    raise ValueError
-                if not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                agent_id = fields["agent_id"][0]
-                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", agent_id):
-                    raise ValueError
-                execution, guest_id = web_agent_install.placement(fields)
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            try:
-                command = issue_agent_install(agent_id)
-                if not isinstance(command, str) or not command or len(command) > 131072:
-                    raise ValueError
-            except (OSError, ValueError, TypeError, GiteaError, subprocess.SubprocessError):
-                self.send_error(503)
-                return
-            command = web_agent_install.command_for(command, execution, guest_id)
-            title = web_agent_install.title_for(execution, _t)
-            copied = _t("Copied.", "Kopiert.")
-            manual = _t("Command selected. Copy it manually.", "Befehl markiert. Bitte manuell kopieren.")
-            body = ('<dialog open aria-labelledby="agent-install-title" class="agent-install-dialog">'
-                    f'<h2 id="agent-install-title">{title}</h2>'
-                    f'<p>{_t("Copy the complete command and run it in the indicated terminal. Keep this page open until you have copied it.", "Kopieren Sie den vollständigen Befehl und führen Sie ihn im angegebenen Terminal aus. Lassen Sie diese Seite offen, bis Sie den Befehl kopiert haben.")}</p>'
-                    f'<textarea id="agent-install-command" rows="12" cols="72" aria-label="{title}" readonly>{escape(command)}</textarea>'
-                    f'<p><button type="button" id="agent-install-copy" aria-label="{_t("Copy command", "Befehl kopieren")}">⧉ {_t("Copy command", "Befehl kopieren")}</button></p>'
-                    f'<p role="status" id="agent-copy-status" data-copied="{copied}" data-manual="{manual}"></p>'
-                    f'<p>{_t("When installation finishes, open Host Agents and check whether your new agent is connected. Generating the command alone does not establish a connection.", "Öffnen Sie nach der Installation die Host-Agenten und prüfen Sie, ob Ihr neuer Agent verbunden ist. Das Erzeugen des Befehls allein stellt keine Verbindung her.")}</p>'
-                    f'<p><a href="{_AGENT_OVERVIEW}">{_t("Open Host Agents", "Host-Agenten öffnen")}</a> · <a href="{_AGENT_INSTALL}">{_t("Close", "Schließen")}</a></p></dialog>'
-                    f'<script src="{_AGENT_COPY_PATH}" defer></script>')
-            self._send(200, "text/html; charset=utf-8", _subpage(title, body).encode(), allow_script=True)
 
-        def _agent_overview_snapshot(self):
-            from .host_client import HostClientError
-            value = {"release_status": "unavailable", "last_success": None, "items": None}
-            if agent_overview is not None:
-                try:
-                    value = agent_overview()
-                except (HostClientError, OSError, ValueError):
-                    pass
-            self._agent_snapshot_cache = value
-            return value
 
-        def _agent_overview_page(self, result=None, snapshot=None, uninstall_result=None):
-            title = _t("Host Agents", "Host-Agenten")
-            csrf = escape(operator.csrf)
-            snapshot = self._agent_overview_snapshot() if snapshot is None else snapshot
-            rows = snapshot.get("items")
-            body = ""
-            if agent_install_enabled:
-                body += f'<p><a href="{_AGENT_INSTALL}">{_t("Install a host agent", "Host-Agent installieren")}</a></p>'
-            release_status = ("unconfigured" if snapshot.get("release_configured") is False
-                              else snapshot.get("release_status"))
-            if release_status != "unconfigured" and callable(getattr(agent_overview, "refresh", None)):
-                body += (f'<form method="post" action="{_AGENT_OVERVIEW}/refresh">'
-                         f'<input type="hidden" name="csrf" value="{csrf}">'
-                         f'<button type="submit">{_t("Check now", "Jetzt prüfen")}</button></form>')
-            if snapshot.get("last_success"):
-                stamp = escape(snapshot["last_success"])
-                body += f'<p>{_t("Last successful release check", "Letzte erfolgreiche Versionsprüfung")}: <time data-local-time datetime="{stamp}">{stamp}</time></p>'
-            if release_status != "fresh":
-                source_message = {
-                    "unconfigured": _t("Release source is not configured.", "Keine Update-Quelle eingerichtet."),
-                    "unavailable": _t("Release source is unavailable.", "Update-Quelle nicht erreichbar."),
-                    "stale": _t("Last release check is stale.", "Letzte Versionsprüfung ist veraltet."),
-                }.get(release_status, _t("Update availability not checked.", "Update-Verfügbarkeit nicht geprüft."))
-                body += f'<p role="status">{source_message}</p>'
-            if result is not None:
-                status = result.get("status", "")
-                message = {
-                    "queued": _t("Update queued.", "Update angestoßen."),
-                    "busy": _t("An update is already running.", "Ein Update läuft bereits."),
-                    "not_available": _t("This update is no longer available for this agent.",
-                                        "Dieses Update ist für diesen Agenten nicht mehr verfügbar."),
-                }.get(status, _t("Update was not started.", "Das Update wurde nicht gestartet."))
-                body += f'<p role="status">{message}</p>'
-            if uninstall_result is not None:
-                body += web_agent_uninstall.render_result(uninstall_result, _t)
-            if agent_uninstall_enabled:
-                for removed in snapshot.get("completed_uninstalls", []):
-                    body += f'<p>{escape(removed["agent_id"])}: {_t("Uninstall confirmed", "Deinstallation bestätigt")}</p>'
-            if rows is None:
-                body += f'<p>{_t("Host Agent list is unavailable.", "Die Liste der Host-Agenten ist nicht erreichbar.")}</p>'
-            elif not rows:
-                body += f'<p>{_t("No Host Agents enrolled.", "Keine Host-Agenten gekoppelt.")}</p>'
-            else:
-                cards = []
-                for item in rows:
-                    agent_id = escape(item["agent_id"])
-                    connection = {
-                        "connected": _t("Connected", "Verbunden"),
-                        "offline": _t("Offline", "Offline"),
-                    }.get(item["connection"], _t("No health response", "Keine Statusantwort"))
-                    installed = escape(item["installed"] or _t("Unknown", "Unbekannt"))
-                    available = escape(item["available"] or _t("Unknown", "Unbekannt"))
-                    if item.get("installation") == "incomplete":
-                        state = _t("Installation incomplete: native package worker unavailable", "Installation unvollständig: Paketdienst nicht verfügbar")
-                    elif item.get("installation") != "complete" and item["newer"] is False:
-                        state = _t("Installation status unconfirmed", "Installationsstatus nicht bestätigt")
-                    elif item["newer"] is True:
-                        state = _t("Update available", "Update verfügbar")
-                    elif item["newer"] is False:
-                        state = _t("Up to date", "Aktuell")
-                    elif snapshot.get("release_status") == "fresh" and item["installed"] and not item["available"]:
-                        state = _t("No matching release", "Keine passende Version verfügbar")
-                    elif release_status == "unconfigured":
-                        state = _t("Release source not configured", "Keine Update-Quelle eingerichtet")
-                    elif release_status == "unavailable":
-                        state = _t("Release source unavailable", "Update-Quelle nicht erreichbar")
-                    elif release_status == "stale":
-                        state = _t("Last check stale", "Letzte Prüfung veraltet")
-                    else:
-                        state = _t("Not checked", "Nicht geprüft")
-                    css = "connected" if item["connection"] == "connected" else "offline"
-                    card = (f'<article class="agent-card"><div class="agent-card-heading"><h2>{agent_id}</h2>'
-                            f'<span class="{css}">{connection}</span></div>'
-                            '<dl class="agent-version-pair"><div>'
-                            f'<dt>{_t("Installed version", "Installierte Version")}</dt><dd>{installed}</dd>'
-                            f'</div><div><dt>{_t("Latest version", "Neueste Version")}</dt><dd>{available}</dd></div></dl>'
-                            f'<p class="agent-update-status">{_t("Update status", "Update-Status")}: {state}</p>')
-                    job_labels = {
-                        "queued": _t("Queued", "Angestoßen"),
-                        "awaiting_reconnect": _t("Waiting for agent", "Warte auf den Agenten"),
-                        "succeeded": _t("Succeeded", "Erfolgreich"),
-                        "failed_before_switch": _t("Did not switch", "Nicht gewechselt"),
-                        "rolled_back": _t("Update failed; rollback confirmed", "Update fehlgeschlagen; Rückkehr bestätigt"),
-                        "rollback_failed": _t("Update and rollback failed", "Update und Rückkehr fehlgeschlagen"),
-                        "unconfirmed": _t("Unconfirmed", "Nicht bestätigt"),
-                    }
-                    job = item.get("update") or {}
-                    if (agent_update_enabled and snapshot.get("updates_configured", True)
-                            and item["connection"] == "connected" and item["newer"] is True
-                            and job.get("status") not in {"queued", "awaiting_reconnect"}):
-                        card += (f'<form method="post" action="{_AGENT_OVERVIEW}">'
-                                 f'<input type="hidden" name="csrf" value="{csrf}">'
-                                 f'<input type="hidden" name="agent_id" value="{agent_id}">'
-                                 f'<input type="hidden" name="version" value="{available}">'
-                                 f'<button type="submit">{_t("Update", "Aktualisieren")}</button></form>')
-                    elif item["newer"] is True and snapshot.get("updates_configured") is False:
-                        card += f'<p>{_t("Update execution source not configured.", "Update-Ausführungsquelle nicht eingerichtet.")}</p>'
-                    if job.get("status") in job_labels:
-                        job_version = escape(job["version"])
-                        card += f'<p class="muted">{job_version}: {job_labels[job["status"]]}</p>'
-                    profile = item.get("profile")
-                    profile_status = {
-                        "observed": _t("Observed", "Erfasst"),
-                        "stale": _t("Last known (stale)", "Letzter Stand (veraltet)"),
-                    }.get(item.get("profile_status"), _t("Not reported", "Nicht gemeldet"))
-                    title_profile = _t("Host profile", "Host-Profil")
-                    if profile:
-                        unknown = _t("Unknown", "Unbekannt")
 
-                        def fmt(value):
-                            return escape(str(value)) if value is not None else unknown
 
-                        def bytes_display(value):
-                            return f"{value / (1024 ** 3):.2f} GiB" if value is not None else unknown
 
-                        def listed(values):
-                            return ", ".join(fmt(v) for v in values) if values else _t("Not detected", "Nicht erkannt")
 
-                        os_info, cpu, memory = (profile[k] for k in ("os", "cpu", "memory"))
-                        disks, network = profile["disks"], profile["network"]
-                        entries = [
-                            (_t("Observed at", "Erfasst am"), (f'<time data-local-time datetime="{fmt(item.get("profile_observed_at"))}">{fmt(item.get("profile_observed_at"))}</time>' if item.get("profile_observed_at") else unknown)),
-                            (_t("Operating system", "Betriebssystem"), fmt(os_info["name"])),
-                            (_t("Distribution / version", "Distribution / Version"),
-                             f'{fmt(os_info["distribution"])} / {fmt(os_info["version"])}'),
-                            (_t("Architecture", "Architektur"), fmt(profile["platform"])),
-                            (_t("CPU", "Prozessor"), f'{fmt(cpu["model"])} ({fmt(cpu["logical_cpus"])} logical CPUs)'),
-                            (_t("RAM", "Arbeitsspeicher"), bytes_display(memory["total_bytes"])),
-                            (_t("Root filesystem capacity", "Kapazität Root-Dateisystem"), bytes_display(disks["root_total_bytes"])),
-                            (_t("Block devices", "Blockgeräte"), "; ".join(
-                                f'{fmt(d["name"])}: {bytes_display(d["size_bytes"])}' for d in disks["items"]
-                            ) or unknown),
-                            (_t("Network interfaces", "Netzwerkschnittstellen"), "; ".join(
-                                f'{fmt(n["name"])}: {listed(n["addresses"])}' for n in network["interfaces"]
-                            ) or unknown),
-                            (_t("Package-manager executables", "Paketmanager-Programme"), listed(profile["package_managers"]["detected"])),
-                            (_t("Runtime executables", "Laufzeit-Programme"), listed(profile["runtimes"]["detected"])),
-                        ]
-                        card += (f'<details class="agent-profile"><summary>{title_profile}: {profile_status}</summary><dl>'
-                                 + "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in entries)
-                                 + "</dl></details>")
-                    else:
-                        card += f'<p class="muted">{title_profile}: {profile_status}</p>'
-                    if agent_uninstall_enabled:
-                        card += web_agent_uninstall.render_row(item, csrf, _AGENT_OVERVIEW, _t)
-                    cards.append(card + "</article>")
-                body += f'<section class="agent-list">{"".join(cards)}</section>'
-            if agent_uninstall_enabled:
-                body += f'<script src="{web_agent_uninstall.SCRIPT_PATH}" defer></script>'
-            self._send(200, "text/html; charset=utf-8", _subpage(title, body).encode(), allow_script=agent_uninstall_enabled)
 
-        def _agent_update_page(self, result=None):
-            title = _t("Update host agent", "Host-Agent aktualisieren")
-            csrf = escape(operator.csrf)
-            result_html = ""
-            if result is not None:
-                result_html = f'<pre>{escape(json.dumps(result, indent=2))}</pre>'
-            body = (result_html
-                    + f'<form method="post" action="{_AGENT_UPDATE}">'
-                    + f'<input type="hidden" name="csrf" value="{csrf}">'
-                    + f'<p><label>{_t("Agent ID", "Agent-ID")} <input name="agent_id" required maxlength="63"></label></p>'
-                    + f'<p><label>{_t("Exact version", "Genaue Version")} <input name="version" required maxlength="64"></label></p>'
-                    + f'<button type="submit">{_t("Start update", "Update starten")}</button></form>'
-                    + f'<form method="post" action="{_AGENT_UPDATE}">'
-                    + f'<input type="hidden" name="csrf" value="{csrf}">'
-                    + f'<p><label>{_t("Agent ID", "Agent-ID")} <input name="agent_id" required maxlength="63"></label></p>'
-                    + f'<p><label>{_t("Job ID", "Auftrags-ID")} <input name="job_id" required maxlength="32"></label></p>'
-                    + f'<button type="submit">{_t("Check job status", "Auftragsstatus prüfen")}</button></form>')
-            self._send(200, "text/html; charset=utf-8", _subpage(title, body).encode())
 
-        def _agent_update_action(self, *, from_overview=False):
-            from .agent_update import _AGENT_ID, _JOB_ID, _VERSION, matches
-            from .host_client import HostClientError
 
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 2048:
-                    raise ValueError
-                form = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True,
-                                strict_parsing=True, max_num_fields=3)
-                if (set(form) not in ({"csrf", "agent_id", "version"}, {"csrf", "agent_id", "job_id"})
-                        or any(len(values) != 1 for values in form.values())):
-                    raise ValueError
-                if not compare_digest(form["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                agent_id = form["agent_id"][0]
-                field = "version" if "version" in form else "job_id"
-                value = form[field][0]
-                if not matches(_AGENT_ID, agent_id) or not matches(_VERSION if field == "version" else _JOB_ID, value):
-                    raise ValueError
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            if from_overview:
-                snap = self._agent_overview_snapshot()
-                if (field != "version" or not any(
-                        row["agent_id"] == agent_id and row["connection"] == "connected"
-                        and row["newer"] is True and row["available"] == value
-                        for row in snap.get("items") or [])):
-                    self._agent_overview_page({"status": "not_available"}, snapshot=snap)
-                    return
-            if invocation_policy is not None:
-                from .policy_runtime import Outcome, PolicyStateError
 
-                operation = "host-agent.update" if field == "version" else "host-agent.update_status"
-                try:
-                    decision = invocation_policy.evaluate(
-                        update_policy_bindings[operation], {"agent_id": agent_id, field: value},
-                        operator_deliberate=field == "version")
-                except (PolicyStateError, KeyError, ValueError, OSError):
-                    self.send_error(503)
-                    return
-                if decision is not Outcome.ALLOW:
-                    self.send_error(403)
-                    return
-            try:
-                result = agent_updates[0 if field == "version" else 1](agent_id, value)
-            except (HostClientError, OSError, ValueError):
-                self.send_error(503)
-                return
-            if (getattr(self,"_live_key",None) and field=="version"
-                    and isinstance(result,dict) and matches(_JOB_ID,result.get("job_id",""))
-                    and result.get("status") in {"queued","awaiting_reconnect","busy"}):
-                # Respect the pre-existing independent read permission, just as
-                # an operator pressing "Check job status" would.
-                job_id=result["job_id"]
-                allowed=invocation_policy is None
-                if invocation_policy is not None:
-                    try:
-                        allowed=invocation_policy.evaluate(update_policy_bindings["host-agent.update_status"],
-                            {"agent_id":agent_id,"job_id":job_id},operator_deliberate=False) is Outcome.ALLOW
-                    except (PolicyStateError,KeyError,ValueError,OSError):
-                        pass
-                if allowed:
-                    try:
-                        confirmed=web_progress.wait_receipt(lambda:agent_updates[1](agent_id,job_id),
-                            {"queued","awaiting_reconnect"})
-                        if confirmed is not None:
-                            result=confirmed
-                    except (HostClientError,OSError,ValueError):
-                        pass
-            if from_overview:
-                self._agent_overview_page(result)
-            else:
-                self._agent_update_page(result)
 
-        def _refresh_agent_overview(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                count = int(self.headers["Content-Length"])
-                if not 0 < count <= 1024:
-                    raise ValueError
-                fields = parse_qs(self.rfile.read(count).decode(), keep_blank_values=True,
-                                  strict_parsing=True, max_num_fields=1)
-                if (set(fields) != {"csrf"} or len(fields["csrf"]) != 1
-                        or not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode())):
-                    self.send_error(403)
-                    return
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            from .host_client import HostClientError
-            try:
-                snapshot = agent_overview.refresh()
-            except (HostClientError, OSError, ValueError):
-                snapshot = {"release_status": "unavailable", "last_success": None, "items": None}
-            self._agent_overview_page(snapshot=snapshot)
 
-        def _web_push_save(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/json"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 8192:
-                    raise ValueError
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise ValueError
-                form = json.loads(raw)
-                if not isinstance(form, dict) or not isinstance(form.get("csrf"), str):
-                    raise ValueError
-                if not compare_digest(form["csrf"].encode("utf-8"), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                if set(form) == {"csrf", "action", "subscription", "language"} and form["action"] == "subscribe":
-                    result = push_service.subscribe(form["subscription"], form["language"])
-                elif set(form) == {"csrf", "action", "endpoint"} and form["action"] == "status":
-                    result = push_service.subscribed(form["endpoint"])
-                elif set(form) == {"csrf", "action", "endpoint"} and form["action"] == "unsubscribe":
-                    result = push_service.unsubscribe(form["endpoint"])
-                else:
-                    raise ValueError
-            except (ValueError, KeyError, TypeError, RecursionError):
-                self.send_error(400)
-                return
-            except (OSError, sqlite3.Error):
-                self.send_error(503)
-                return
-            self._send(200, "application/json", json.dumps(result).encode())
 
-        def _policy_page(self, path, *, preview=None):
-            from .web_policy import RULES
-            try:
-                if path == RULES:
-                    title = _t("Policy rules", "Policy-Regeln")
-                    body = policy_pages.rules(operator.csrf, _web_lang.get(), preview=preview)
-                else:
-                    title = _t("Approvals", "Freigaben")
-                    body = policy_pages.approvals(operator.csrf, _web_lang.get())
-            except (OSError, ValueError, KeyError, OverflowError):
-                self.send_error(503)
-                return
-            self._send(200, "text/html; charset=utf-8", _subpage(title, body).encode(), allow_script=True)
 
-        def _policy_action(self, path):
-            from .policy_runtime import PolicyStateError
-            from .semantic_approvals import ContinuationError
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                count = int(self.headers["Content-Length"])
-                if not 0 < count <= 4096:
-                    raise ValueError
-                from .action_policy import CATEGORIES
-                max_fields = 4 + 3 * max(map(len, CATEGORIES.values())) if path == "/operator/policy" else 8
-                fields = parse_qs(self.rfile.read(count).decode(), keep_blank_values=True,
-                                  strict_parsing=True, max_num_fields=max_fields)
-                if any(len(values) != 1 for values in fields.values()):
-                    raise ValueError
-                form = {key: values[0] for key, values in fields.items()}
-                if not compare_digest(form.pop("csrf", "").encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                preview = policy_pages.apply(path, form)
-            except (PolicyStateError, ContinuationError):
-                self.send_error(409)
-                return
-            except (ValueError, UnicodeError, OSError, KeyError, OverflowError, TypeError):
-                self.send_error(400)
-                return
-            if preview is not None:
-                self._policy_page(path, preview=preview)
-            else:
-                self._send(303, "text/plain; charset=utf-8", b"", location=path)
 
-        def _ai_client_page(self, *, issued=None, section="overview"):
-            try:
-                content=ai_client_pages.page(operator.csrf,_web_lang.get(),issued=issued,section=section)
-            except (OSError,ValueError):
-                self.send_error(503)
-                return
-            self._send(200,"text/html; charset=utf-8",
-                       _subpage({"overview":_t("AI clients","KI-Clients"),
-                                 "chat-applications":_t("Chat applications","Chat-Anwendungen"),
-                                 "command-line":_t("Command line","Kommandozeile"),
-                                 "api":"API"}[section],content).encode(), allow_script=True)
 
-        def _ai_client_action(self, *, settings=False):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length",[]))!=1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type()!="application/x-www-form-urlencoded"):
-                    raise ValueError
-                count=int(self.headers["Content-Length"])
-                if not 0<count<=8192:
-                    raise ValueError
-                fields=parse_qs(self.rfile.read(count).decode(),keep_blank_values=True,
-                                strict_parsing=True,max_num_fields=8)
-                if any(len(values)!=1 for values in fields.values()):
-                    raise ValueError
-                form={key:values[0] for key,values in fields.items()}
-                if not compare_digest(form.pop("csrf","").encode(),operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                if settings:
-                    if form.get("command") != "save-endpoints":
-                        raise ValueError("invalid MCP settings operation")
-                elif form.get("command") == "save-endpoints":
-                    # An older cached client page cannot write address settings.
-                    # Keep its authenticated form target compatible as navigation only.
-                    if set(form) != {"command", "local", "public"}:
-                        raise ValueError("invalid MCP settings operation")
-                    self._send(303, "text/plain; charset=utf-8", b"", location="/operator/mcp-settings#endpoint-settings")
-                    return
-                issued=ai_client_pages.apply(form)
-            except (ValueError,OSError,UnicodeError,KeyError,TypeError):
-                self.send_error(400)
-                return
-            if settings:
-                self._send(303, "text/plain; charset=utf-8", b"", location="/operator/mcp-settings#endpoint-settings")
-            elif issued is not None:
-                self._ai_client_page(issued=issued)
-            else:
-                self._send(303,"text/plain; charset=utf-8",b"",location="/operator/ai-clients")
 
-        def _tune_page(self, query):
-            from .host_client import HostClientError
-            try:
-                fields = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=4)
-                if set(fields) - {"target", "job", "offset", "candidate_offset"} or any(len(values) != 1 for values in fields.values()):
-                    raise ValueError
-                selected = fields.get("target", [None])[0]
-                job = fields.get("job", [None])[0]
-                offset = int(fields.get("offset", ["0"])[0])
-                candidate_offset = int(fields.get("candidate_offset", ["0"])[0])
-                if candidate_offset < 0 or (candidate_offset and not selected):
-                    raise ValueError
-                if offset < 0 or (offset and (job is None or not selected)):
-                    raise ValueError
-                if job is not None and (selected is None or not re.fullmatch(r"[a-f0-9]{32}", job)):
-                    raise ValueError
-            except ValueError:
-                self.send_error(400)
-                return
-            targets = []
-            report = None
-            error = False
-            try:
-                targets = tune_actions[0]()
-                if selected is None and targets:
-                    selected = targets[0]
-                if selected is not None:
-                    if selected not in targets:
-                        self.send_error(400)
-                        return
-                    report = tune_actions[1](selected, candidate_offset) if candidate_offset else tune_actions[1](selected)
-            except (HostClientError, OSError, ValueError):
-                error = True
-            job_result = None
-            if job is not None and selected in targets:
-                try:
-                    job_result = web_tune.job_status(selected, job, offset)
-                except (HostClientError, OSError, ValueError):
-                    pass
-            worker_ready = tune_package_worker is None
-            if tune_package_worker is not None and selected in targets:
-                try:
-                    worker_ready = tune_package_worker(selected)
-                except (HostClientError, OSError, ValueError):
-                    worker_ready = False
-            body = web_tune.render(targets, selected, report, operator.csrf, _t, error=error,
-                                   package_apply=tune_package_apply is not None, job_id=job, job_result=job_result,
-                                   worker_available=worker_ready)
-            self._send(200, "text/html; charset=utf-8", _subpage("Tune", body).encode())
-
-        def _tune_check(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                count = int(self.headers["Content-Length"])
-                if not 0 < count <= 2048:
-                    raise ValueError
-                raw = self.rfile.read(count)
-                if len(raw) != count:
-                    raise ValueError
-                fields = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=2)
-                if set(fields) != {"csrf", "target"} or any(len(v) != 1 for v in fields.values()):
-                    raise ValueError
-                if not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            target = fields["target"][0]
-            from .host_client import HostClientError
-            try:
-                if target not in tune_actions[0]():
-                    self.send_error(400)
-                    return
-                tune_actions[2](target)
-            except (HostClientError, OSError, ValueError):
-                self.send_error(503)
-                return
-            self._send(303, "text/plain", b"", location=web_tune.PATH + "?" + urlencode({"target": target}))
-
-        def _tune_package_submit(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                count = int(self.headers["Content-Length"])
-                if not 0 < count <= 65536:
-                    raise ValueError
-                raw = self.rfile.read(count)
-                if len(raw) != count:
-                    raise ValueError
-                fields = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=65536)
-                required = {"csrf", "target", "job", "mode"}
-                if not required <= set(fields) or set(fields) - required - {"package"} or any(len(fields[k]) != 1 for k in required):
-                    raise ValueError
-                if not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                target, job, mode = (fields[k][0] for k in ("target", "job", "mode"))
-                names = fields.get("package", [])
-                from .host_client import _is_package_job
-                if (mode not in ("refresh", "selected", "all")
-                        or not _is_package_job({"operation": "package_job", "job_id": job,
-                                                "action": "refresh" if mode == "refresh" else "apply",
-                                                "all": mode == "all", "packages": names})):
-                    raise ValueError
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            from .host_client import HostClientError
-            try:
-                if target not in tune_actions[0]():
-                    self.send_error(400)
-                    return
-                tune_package_apply(target, job, mode, names)
-            except (HostClientError, OSError, ValueError):
-                # Acceptance can be unknown after an interrupted request. Keep
-                # its exact ID available for status; never blindly resubmit.
-                pass
-            if getattr(self,"_live_key",None):
-                try:
-                    web_progress.wait_receipt(lambda:web_tune.job_status(target,job), {"queued","running"})
-                except (HostClientError,OSError,ValueError):
-                    pass
-            self._send(303, "text/plain", b"", location=web_tune.PATH + "?" + urlencode({"target": target, "job": job}))
-
-        def _tune_docker_page(self, query, result=None, selected=None):
-            try:
-                fields = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=1)
-                if set(fields) - {"target"} or any(len(v) != 1 for v in fields.values()):
-                    raise ValueError
-                selected = fields.get("target", [selected])[0]
-            except ValueError:
-                self.send_error(400)
-                return
-            hosts, rows, failed = [], None, False
-            try:
-                if all(op in _web_routes(current_catalog()) for op in web_tune_docker.OPERATIONS):
-                    hosts = [row["target"] for row in read({"operation": "docker.hosts", "parameters": {}})["hosts"]]
-                    if selected is None and hosts:
-                        selected = hosts[0]
-                    if selected is not None:
-                        if selected not in hosts:
-                            self.send_error(400)
-                            return
-                        rows = read({"operation": "docker.update_inventory", "parameters": {"target": selected}})["items"]
-            except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
-                failed = True
-            apply = None
-            if tune_apply is not None and result is not None and tune_apply.supports(selected):
-                from .tune_apply_jobs import TuneApplyError
-                try:
-                    params = web_tune_docker.selected_apply(selected, rows, result)
-                    if params:
-                        apply = (params, tune_apply.prepare(params))
-                except (TuneApplyError, OSError, sqlite3.Error):
-                    failed = True
-            body = web_tune_docker.render(hosts, selected, rows, result, operator.csrf, _t, error=failed, apply=apply)
-            self._send(200, "text/html; charset=utf-8", _subpage("Tune · Docker", body).encode())
-
-        def _tune_docker_check(self):
-            if not self._require_operator():
-                return
-            try:
-                from .docker import FULL_ID
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                count = int(self.headers["Content-Length"])
-                if not 0 < count <= 2048:
-                    raise ValueError
-                raw = self.rfile.read(count)
-                if len(raw) != count:
-                    raise ValueError
-                fields = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=3)
-                if set(fields) != {"csrf", "target", "container_id"} or any(len(v) != 1 for v in fields.values()):
-                    raise ValueError
-                if not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-                target, identity = fields["target"][0], fields["container_id"][0]
-                if not FULL_ID.fullmatch(identity) or not all(op in _web_routes(current_catalog()) for op in web_tune_docker.OPERATIONS):
-                    raise ValueError
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            try:
-                hosts = read({"operation": "docker.hosts", "parameters": {}})["hosts"]
-                if target not in {row["target"] for row in hosts}:
-                    self.send_error(400)
-                    return
-                rows = read({"operation": "docker.update_inventory", "parameters": {"target": target}})["items"]
-                if identity not in {row["id"] for row in rows}:
-                    self.send_error(400)
-                    return
-                report = read({"operation": "docker.check_container_update",
-                               "parameters": {"target": target, "container_id": identity}})
-            except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
-                self.send_error(503)
-                return
-            self._tune_docker_page("", result=report, selected=target)
-
-        def _tune_apply_receipt(self, query):
-            from .tune_apply_jobs import TuneApplyError
-            try:
-                fields = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=1)
-                if set(fields) != {"receipt"} or len(fields["receipt"]) != 1:
-                    raise ValueError
-                result = tune_apply.status(fields["receipt"][0])
-            except (ValueError, TuneApplyError):
-                self.send_error(404)
-                return
-            except (OSError, sqlite3.Error):
-                self.send_error(503)
-                return
-            self._send(200, "text/html; charset=utf-8",
-                       _subpage("Tune · Docker", web_tune_docker.render_receipt(result, _t)).encode())
-
-        def _tune_apply_submit(self):
-            if not self._require_operator():
-                return
-            try:
-                if (len(self.headers.get_all("Content-Length", [])) != 1
-                        or self.headers.get("Transfer-Encoding")
-                        or self.headers.get_content_type() != "application/x-www-form-urlencoded"):
-                    raise ValueError
-                length = int(self.headers["Content-Length"])
-                if not 0 < length <= 2048:
-                    raise ValueError
-                raw = self.rfile.read(length)
-                if len(raw) != length:
-                    raise ValueError
-                fields = parse_qs(raw.decode(), strict_parsing=True, keep_blank_values=True, max_num_fields=2)
-                if set(fields) != {"csrf", "receipt"} or any(len(v) != 1 for v in fields.values()):
-                    raise ValueError
-                if not compare_digest(fields["csrf"][0].encode(), operator.csrf.encode()):
-                    self.send_error(403)
-                    return
-            except (ValueError, UnicodeError, OSError):
-                self.send_error(400)
-                return
-            from .tune_apply_jobs import TuneApplyError
-            try:
-                receipt = tune_apply.submit(fields["receipt"][0])
-            except TuneApplyError:
-                self.send_error(400)
-                return
-            except (OSError, sqlite3.Error):
-                self.send_error(503)
-                return
-            if getattr(self,"_live_key",None):
-                try:
-                    web_progress.wait_receipt(lambda:tune_apply.status(receipt), {"queued","running"})
-                except (TuneApplyError,OSError,sqlite3.Error):
-                    pass
-            self._send(303, "text/plain", b"", location=web_tune_docker.PATH + "/receipt?" + urlencode({"receipt": receipt}))
 
         def _triage_start(self):
             if not self._require_operator():
@@ -2972,21 +1476,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
                 self._refresh_agent_overview()
                 return
             if agent_uninstall_enabled and self.path == _AGENT_OVERVIEW + "/uninstall":
-                from .host_client import HostClientError
-                if not self._require_operator():
-                    return
-                try:
-                    agent_id = web_agent_uninstall.parse_start(self, operator.csrf)
-                    result = agent_uninstalls[0](agent_id)
-                except PermissionError:
-                    self.send_error(403)
-                    return
-                except (ValueError, KeyError, TypeError, OSError):
-                    self.send_error(400)
-                    return
-                except HostClientError:
-                    result = {"status": "unconfirmed"}
-                self._agent_overview_page(uninstall_result=result)
+                self._agent_uninstall_post()
                 return
             if agent_overview_enabled and agent_update_enabled and self.path == _AGENT_OVERVIEW:
                 self._agent_update_action(from_overview=True)

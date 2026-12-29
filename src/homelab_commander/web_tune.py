@@ -127,6 +127,65 @@ def stamp(value):
         return "—"
 
 
+CANDIDATE_CATEGORIES = ("linux", "proxmox", "docker", "container", "unknown")
+
+
+def candidate_category(row):
+    """Use only the reported provenance, not guesses based on package names."""
+    category = row.get("category")
+    origin = row.get("origin")
+    return category if category in CANDIDATE_CATEGORIES and isinstance(origin, str) and origin.strip() else "unknown"
+
+
+def render_candidate_groups(rows, candidates, can_install, t):
+    groups = {category: [] for category in CANDIDATE_CATEGORIES}
+    for row in rows:
+        if isinstance(row, dict):
+            groups[candidate_category(row)].append(row)
+    counts = candidates.get("category_counts")
+    total = candidates.get("total")
+    complete_counts = (
+        isinstance(counts, dict) and set(counts) == set(CANDIDATE_CATEGORIES)
+        and type(total) is int and not candidates.get("truncated")
+        and all(type(counts[cat]) is int and counts[cat] >= len(groups[cat]) for cat in groups)
+        and sum(counts.values()) == total
+    )
+    paged = bool(candidates.get("offset") or candidates.get("next_offset") is not None
+                 or candidates.get("truncated")
+                 or (type(total) is int and total > len(rows)))
+    titles = dict(zip(CANDIDATE_CATEGORIES, (
+        "Linux", "Proxmox", "Docker", t("Container", "Container"),
+        t("Unknown / other", "Unbekannt / Sonstige")
+    )))
+    body = '<div class="tune-candidate-groups">'
+    for category, group in groups.items():
+        count = counts[category] if complete_counts else len(group)
+        if not count:
+            continue
+        if complete_counts and paged:
+            label = f"{count} {t('total', 'insgesamt')}, {len(group)} {t('on this page', 'auf dieser Seite')}"
+        elif paged:
+            label = f"{count} {t('on this page', 'auf dieser Seite')}"
+        else:
+            label = str(count)
+        body += (f'<details class="tune-candidate-group" data-category="{category}">'
+                 f'<summary>{escape(titles[category])} ({escape(label)})</summary>')
+        if not group:
+            body += f'<p>{t("No candidates in this group on this page.", "Keine Kandidaten dieser Gruppe auf dieser Seite.")}</p>'
+        else:
+            body += (f'<div class="tune-candidate-table"><table><thead><tr><th>{t("Package", "Paket")}</th>'
+                     f'<th>{t("Installed", "Installiert")}</th><th>{t("Available", "Verfügbar")}</th></tr></thead><tbody>')
+            for row in group:
+                name = escape(str(row.get("name") or "—"))
+                first = (f'<label><input type="checkbox" name="package" value="{name}"> {name}</label>'
+                         if can_install else name)
+                body += f"<tr><td>{first}</td>" + "".join(f'<td>{escape(str(row.get(key) or "—"))}</td>'
+                                             for key in ("installed_version", "available_version")) + "</tr>"
+            body += '</tbody></table></div>'
+        body += '</details>'
+    return body + '</div>'
+
+
 def render(targets, selected, report, csrf, translate, *, error=False, package_apply=False, job_id=None, job_result=None, worker_available=True):
     """Render one selected host; fields from agents are always escaped as data."""
     t = translate
@@ -201,16 +260,7 @@ def render(targets, selected, report, csrf, translate, *, error=False, package_a
                          f'<input type="hidden" name="csrf" value="{escape(csrf)}">'
                          f'<input type="hidden" name="target" value="{escape(selected)}">'
                          f'<input type="hidden" name="job" value="{secrets.token_hex(16)}">')
-            body += (f'<table><thead><tr><th>{t("Package", "Paket")}</th>'
-                     f'<th>{t("Installed", "Installiert")}</th><th>{t("Available", "Verfügbar")}</th></tr></thead><tbody>')
-            for row in rows:
-                if isinstance(row, dict):
-                    name = escape(str(row.get("name") or "—"))
-                    first = (f'<label><input type="checkbox" name="package" value="{name}"> {name}</label>'
-                             if can_install else name)
-                    body += f"<tr><td>{first}</td>" + "".join(f'<td>{escape(str(row.get(key) or "—"))}</td>'
-                                             for key in ("installed_version", "available_version")) + "</tr>"
-            body += '</tbody></table>'
+            body += render_candidate_groups(rows, candidates, can_install, t)
             if can_install:
                 body += f'<button type="submit" name="mode" value="selected">{t("Install selected updates", "Ausgewählte Updates installieren")}</button></form>'
                 body += package_form(selected, csrf, "all", t("Install all updates", "Alle Updates installieren"))

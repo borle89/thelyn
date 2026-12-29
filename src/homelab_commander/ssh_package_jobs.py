@@ -112,7 +112,7 @@ def _start_apply(alias, profile, request):
         return {"status": "accepted", "job_id": job}
     if existing != ["missing"]:
         raise host_client.HostClientError("Host package job acceptance unknown")
-    report = ssh_packages.check(alias, profile, full=True)
+    report = ssh_packages.check(alias, profile, full=True, provenance=False)
     if report.get("status") != "checked_cached" or report.get("truncated"):
         raise host_client.HostClientError("Host package candidates unavailable")
     known = {row["name"]: row for row in report["packages"]}

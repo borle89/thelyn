@@ -2,6 +2,15 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.1.1-rc.1 — Release candidate
+
+- Tune groups package update candidates by observed origin and displays counts and expandable package details, retaining complete pagination.
+- InfraScan reports staged progress without presenting later page-local counts as complete source counts.
+- Refactored the Web interface, host access, Agent installer, policy/execution, Docker and inventory modules into smaller responsibilities without intentionally changing operator behavior.
+- Added a developer guide for navigating the source and running targeted tests.
+- Choose an API connection type first (REST, SOAP, WebSocket or FRITZ!Box TR-064); only the selected setup form is shown.
+- This is a pre-release for testing, not a Stable release.
+
 ## 1.1.0 — 2026-12-28
 
 - Browser notifications: optional Web Push contact URI, explicit enabled/disabled status, direct Approve and Deny actions on supporting browsers, and a fallback link to the exact approval card.
@@ -42,4 +51,4 @@ This file records user-visible changes. Published versions are identified by the
 - REST, SOAP 1.1 and JSON WebSocket API targets, incoming and outgoing webhooks, and documented client setup.
 - Desktop and mobile Web interface, including light and dark themes.
 
-See [supported environments and scope](docs/COMPATIBILITY.md) for boundaries. The corresponding published GitHub release identifies the approved source and artifacts.
+See the [installation and upgrade documentation](docs/CONTAINER-RELEASE.md) for supported release paths and limitations. The corresponding published GitHub release identifies the approved source and artifacts.

@@ -33,7 +33,7 @@ class WebTargetCreationTest(unittest.TestCase):
             with make_server("127.0.0.1", 0, {"operations": []}, operator=operator, editor=editor) as server:
                 thread = threading.Thread(target=server.serve_forever)
                 thread.start()
-                def request(method, fields=None, login=True):
+                def request(method, fields=None, login=True, path="/operator/headers"):
                     from contextlib import closing
                     with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=3)) as client:
                         headers = {}
@@ -41,13 +41,32 @@ class WebTargetCreationTest(unittest.TestCase):
                             headers["Authorization"] = "Basic " + base64.b64encode(b"operator:test-only-key").decode()
                         if fields is not None:
                             headers["Content-Type"] = "application/x-www-form-urlencoded"
-                        client.request(method, "/operator/headers",
+                        client.request(method, path,
                                        urlencode(fields) if fields is not None else None, headers)
                         response = client.getresponse()
                         return response.status, response.read()
                 try:
-                    landing = request("GET")[1]
+                    choices = request("GET")[1]
+                    self.assertIn(b"Choose connection type", choices)
+                    for name in (b"rest", b"soap", b"websocket", b"mcp"):
+                        self.assertIn(b"?new="+name, choices)
+                    self.assertNotIn(b'name="resources"', choices)
+                    self.assertNotIn(b'name="credential_ref"', choices)
+                    self.assertEqual(request("GET", path="/operator/headers?new=unknown")[0], 400)
+                    soap = request("GET", path="/operator/headers?new=soap")[1]
+                    self.assertIn(b"SOAP setup", soap)
+                    self.assertIn(b'value="soap" selected', soap)
+                    self.assertIn(b'"operation":"GetStatus"', soap)
+                    self.assertNotIn(b'External MCP servers setup', soap)
+                    socket = request("GET", path="/operator/headers?new=websocket")[1]
+                    self.assertIn(b'WebSocket setup', socket)
+                    self.assertIn(b'value="websocket" selected', socket)
+                    mcp_page = request("GET", path="/operator/headers?new=mcp")[1]
+                    self.assertIn(b'External MCP servers setup', mcp_page)
+                    self.assertNotIn(b'name="resources"', mcp_page)
+                    landing = request("GET", path="/operator/headers?new=rest")[1]
                     self.assertIn(b"REST setup", landing)
+                    self.assertNotIn(b'External MCP servers setup', landing)
                     self.assertIn(b'name="viewport"', landing)
                     self.assertIn(b'placeholder="X-API-KEY"', landing)
                     self.assertIn(b'Replace operations with selected sample', landing)
@@ -122,7 +141,13 @@ class WebTargetCreationTest(unittest.TestCase):
                         return resp.status, resp.getheader("Location"), resp.read()
 
                 try:
-                    code, _, landing = request()
+                    code, _, choices = request()
+                    self.assertEqual(code, 200)
+                    self.assertIn(b"?new=fritz", choices)
+                    self.assertNotIn(b'name="username"', choices)
+                    self.assertNotIn(b'name="credential_ref"', choices)
+                    self.assertEqual(request(path="/operator/headers?new=rest")[0], 400)
+                    code, _, landing = request(path="/operator/headers?new=fritz")
                     self.assertEqual(code, 200)
                     self.assertIn(b"Add FRITZ!Box (TR-064)", landing)
                     self.assertNotIn(b'type="password"', landing)

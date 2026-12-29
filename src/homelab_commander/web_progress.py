@@ -70,9 +70,10 @@ def inventory_summary(sources, translate, *, confirmed=None):
     return f'<div class="live-operation-summary"><p>{title}</p><ul class="live-operation-results">{rows}</ul></div>'
 
 
-def inventory(sources):
+def inventory(sources, *, retained_prefix=False):
     totals, incomplete = counts(sources)
-    emit(counts=totals, incomplete=incomplete)
+    # A transport-internal hint only: no source or resource identities leave Core.
+    emit(counts=totals, incomplete=incomplete, **({"retained_prefix": True} if retained_prefix else {}))
 
 
 def valid_id(value):

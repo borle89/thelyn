@@ -132,3 +132,7 @@ If Thelyn helps you manage your infrastructure, you can support its continued de
 ## License
 
 Community Edition source is licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). See [LICENSE](LICENSE).
+
+## Development
+
+See the [development guide](docs/DEVELOPMENT.md) for local tests and the source map.

@@ -71,8 +71,18 @@ class LiveJobsTest(unittest.TestCase):
             progress=[f["params"] for f in frames if f.get("method")=="notifications/progress"]
             self.assertEqual([f["progress"] for f in progress],[1,2])
             self.assertTrue(all(f["progressToken"]=="fixture-progress" for f in progress))
-            self.assertEqual([json.loads(f["message"]) for f in progress],
+            payloads = [json.loads(f["message"]) for f in progress]
+            self.assertEqual(payloads,
+                [{"counts":{"host":1},"incomplete":False,"retained_prefix":True},
+                 {"counts":{"host":1},"incomplete":True}])
+            # Older external progress consumers can ignore the additive hint:
+            # the previous count/incomplete values, tokens and ordering are unchanged.
+            self.assertEqual([{k: e[k] for k in ("counts", "incomplete")} for e in payloads],
                 [{"counts":{"host":1},"incomplete":False},{"counts":{"host":1},"incomplete":True}])
+            jobs = Jobs(); key = str(uuid4()); jobs.begin(key, "inventory")
+            jobs.progress(key, payloads[0])
+            self.assertEqual(jobs.snapshot(key)["counts"], {"host":1})
+            self.assertNotIn("retained_prefix", jobs.snapshot(key))
             self.assertNotIn("fixture-host",json.dumps(progress))
             self.assertEqual(frames[-1]["id"],2)
             self.assertFalse(frames[-1]["result"]["isError"])

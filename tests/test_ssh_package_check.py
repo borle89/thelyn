@@ -69,7 +69,7 @@ esac
         from homelab_commander import ssh_packages
         rows = ''.join(f'pkg{i}/stable 2 amd64 [upgradable from: 1]\n' for i in range(120))
         responses = [b'ID=ubuntu\n\n__HC_EXIT_0\n', (rows + '\n__HC_EXIT_0\n').encode()]
-        with patch.object(host_client, '_managed_argv', return_value=[]), patch.object(host_client, '_exchange', side_effect=responses * 2):
+        with patch.object(host_client, '_managed_argv', return_value=[]), patch.object(host_client, '_exchange', side_effect=responses + [b'\n__HC_EXIT_1\n'] + responses + [b'\n__HC_EXIT_1\n'] * 2):
             display = ssh_packages.check('box', {})
             full = ssh_packages.check('box', {}, full=True)
         self.assertTrue(display['truncated'])

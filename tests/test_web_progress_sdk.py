@@ -82,10 +82,12 @@ class LiveScanTransport(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(first["counts"],{"host":1})
                             self.assertFalse(first["incomplete"])
                             self.assertNotIn("fixture-host",json.dumps(first))
+                            self.assertNotIn("retained_prefix",first)
                             release.set()
                             rest=await asyncio.to_thread(response.read)
                             self.assertIn(b'"incomplete": true',rest)
                             self.assertIn(b'"state": "completed"',rest)
+                            self.assertNotIn(b"retained_prefix",rest)
                             status,body=await running
                             self.assertEqual(status,200)
                             self.assertIn(b"Start scan",body)
