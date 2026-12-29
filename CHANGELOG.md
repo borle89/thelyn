@@ -9,6 +9,7 @@ This file records user-visible changes. Published versions are identified by the
 - Refactored the Web interface, host access, Agent installer, policy/execution, Docker and inventory modules into smaller responsibilities without intentionally changing operator behavior.
 - Added a developer guide for navigating the source and running targeted tests.
 - Choose an API connection type first (REST, SOAP, WebSocket or FRITZ!Box TR-064); only the selected setup form is shown.
+- Fixed managed SSH host and LXC/QEMU command responses being rejected above the old 8 KiB transport limit; oversized replies now report an unconfirmed outcome with explicit error details rather than a generic host failure.
 - This is a pre-release for testing, not a Stable release.
 
 ## 1.1.0 — 2026-12-28

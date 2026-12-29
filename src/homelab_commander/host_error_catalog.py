@@ -72,6 +72,10 @@ _ROWS = (
     )),
     (("-t/CON/006", "response_unconfirmed", "inspect_before_retry", "unknown", "ssh"), (
         "Host command response not confirmed; inspect before retrying",
+        "Guest command response not confirmed; inspect before retrying",
+    )),
+    (("-t/CON/006", "command_reply_too_large", "inspect_before_retry", "unknown", "ssh"), (
+        "Managed SSH command response exceeded 256 KiB; completion not confirmed; inspect before retrying",
     )),
     (("-t/CORE/999", "discovery_unconfirmed", "check_gateway_connection", None, "outbound_agent"), (
         "Agent target discovery response not confirmed",

@@ -45,6 +45,19 @@ _ENDPOINT = re.compile(r"(?:[a-z_][a-z0-9_-]*@)?[A-Za-z0-9][A-Za-z0-9_.:-]*")
 _STATE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _AGENT_COMMAND = "homelab-commander-host-agent"
 _MAX_REPLY = 8192
+# General execution returns output as well as a shell completion marker or
+# QEMU JSON envelope. Allow two 16 KiB streams even with JSON escaping,
+# without changing the existing small typed-response or file-transfer limits.
+_MAX_COMMAND_REPLY = 256 * 1024
+_COMMAND_REPLY_TOO_LARGE = (
+    "Managed SSH command response exceeded 256 KiB; completion not confirmed; inspect before retrying"
+)
+
+
+class _ReplyTooLarge(ValueError):
+    # The bounded exchange received more than its configured response limit.
+    pass
+
 _FIELDS = ("LoadState", "ActiveState", "SubState")
 
 
@@ -94,7 +107,7 @@ def _exchange(argv, request, *, decode=True, timeout=45, max_reply=_MAX_REPLY):
                         break
                     reply.extend(chunk)
                     if max_reply is not None and len(reply) > max_reply:
-                        raise ValueError
+                        raise _ReplyTooLarge
             if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
                 raise ValueError
             return json.loads(reply) if decode else bytes(reply)
@@ -210,7 +223,7 @@ def host_logs(target, unit=None, lines=20, since_minutes=None):
         raise HostClientError("Host journal response not confirmed") from None
 
 
-def _guest_exchange(target, kind, vmid, argv, *, failed):
+def _guest_exchange(target, kind, vmid, argv, *, failed, command_reply=False):
     """Run one typed caller's command on the selected guest, preserving its SSH identity."""
     import shlex
 
@@ -224,8 +237,11 @@ def _guest_exchange(target, kind, vmid, argv, *, failed):
               ["qm", "guest", "exec", str(vmid), "--synchronous", "1",
                "--timeout", "15", "--"])
     try:
+        extra = {"max_reply": _MAX_COMMAND_REPLY} if command_reply else {}
         return _exchange(_managed_argv(target, profiles[target], shlex.join([*prefix, *argv])),
-                         b"", decode=False)
+                         b"", decode=False, **extra)
+    except _ReplyTooLarge:
+        raise HostClientError(_COMMAND_REPLY_TOO_LARGE if command_reply else failed) from None
     except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
         raise HostClientError(failed) from None
 
@@ -257,7 +273,8 @@ def guest_exec(target, kind, vmid, argv):
     # receives the executable and arguments positionally, not as shell source.
     command = ["sh", "-c", _LXC_EXEC, "commander-guest-exec", *argv] if kind == "lxc" else argv
     raw = _guest_exchange(target, kind, vmid, command,
-                          failed="Guest command response not confirmed; inspect before retrying")
+                          failed="Guest command response not confirmed; inspect before retrying",
+                          command_reply=True)
     result = _shell_exec_result(raw, "LXC") if kind == "lxc" else _qemu_exec_result(raw)
     return {"target": target, "kind": kind, "vmid": vmid, **result}
 
@@ -305,7 +322,10 @@ def host_exec(target, argv=None, *, shell=None, cwd=None, env=None, timeout_seco
     command = ["sh", "-c", _LXC_EXEC, "commander-host-exec", *argv]
     try:
         extra = {} if timeout_seconds is None else {"timeout": timeout_seconds}
-        raw = _exchange(_managed_argv(target, profiles[target], shlex.join(command)), b"", decode=False, **extra)
+        raw = _exchange(_managed_argv(target, profiles[target], shlex.join(command)), b"", decode=False,
+                        max_reply=_MAX_COMMAND_REPLY, **extra)
+    except _ReplyTooLarge:
+        raise HostClientError(_COMMAND_REPLY_TOO_LARGE) from None
     except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
         raise HostClientError("Host command response not confirmed; inspect before retrying") from None
     return {"target": target, **_shell_exec_result(raw, "Host")}

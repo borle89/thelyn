@@ -70,4 +70,4 @@ class NativeHostExecTest(unittest.TestCase):
         self.assertEqual(result, {"target": "ssh", "exit_code": 5, "output": "x", "output_merged": True})
         command = shlex.split(managed.call_args.args[2])
         self.assertEqual(command[-6:], ["/x y", "env", "--", "V=literal; x", "printf", "a; b"])
-        exchange.assert_called_once_with(["ssh"], b"", decode=False, timeout=5)
+        exchange.assert_called_once_with(["ssh"], b"", decode=False, max_reply=host_client._MAX_COMMAND_REPLY, timeout=5)

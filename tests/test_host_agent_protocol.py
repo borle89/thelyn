@@ -151,7 +151,8 @@ class GuestExecTest(unittest.TestCase):
         argv = ["/bin/sh", "-c", 'printf "%s" "$1"; printf " stderr" >&2; exit 7',
                 "fixture", argument]
 
-        def fixture(ssh_argv, stdin, *, decode):
+        def fixture(ssh_argv, stdin, *, decode, max_reply):
+            self.assertEqual(max_reply, client._MAX_COMMAND_REPLY)
             self.assertEqual(stdin, b"")
             self.assertFalse(decode)
             self.assertIn("StrictHostKeyChecking=yes", ssh_argv)
@@ -257,7 +258,8 @@ class GuestExecTest(unittest.TestCase):
         argument = "literal ; and ' quotes"
         argv = ["sh", "-c", 'printf "%s" "$1"; exit 23', "probe", argument]
 
-        def fixture(ssh_argv, request, *, decode):
+        def fixture(ssh_argv, request, *, decode, max_reply):
+            self.assertEqual(max_reply, client._MAX_COMMAND_REPLY)
             self.assertEqual(request, b"")
             self.assertFalse(decode)
             self.assertIn("StrictHostKeyChecking=yes", ssh_argv)
