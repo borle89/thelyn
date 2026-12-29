@@ -163,20 +163,22 @@ class ProtocolTests(unittest.TestCase):
                 thread = threading.Thread(target=server.serve_forever)
                 thread.start()
 
-                def request(method="GET", fields=None):
+                def request(method="GET", fields=None, path="/operator/headers"):
                     client = HTTPConnection("127.0.0.1", server.server_port, timeout=4)
                     try:
                         headers = {"Authorization": "Basic " + base64.b64encode(b"operator:test-only-key").decode()}
                         if fields is not None:
                             headers["Content-Type"] = "application/x-www-form-urlencoded"
-                        client.request(method, "/operator/headers", urlencode(fields) if fields else None, headers)
+                        client.request(method, path, urlencode(fields) if fields else None, headers)
                         response = client.getresponse()
                         return response.status, response.read()
                     finally:
                         client.close()
 
                 try:
-                    self.assertIn(b'name="protocol"', request()[1])
+                    self.assertIn(b"?new=soap", request()[1])
+                    self.assertNotIn(b'name="protocol"', request()[1])
+                    self.assertIn(b'name="protocol"', request(path="/operator/headers?new=soap")[1])
                     common = {"intent": "create", "csrf": operator.csrf, "kind": "rest", "auth": "none",
                               "credential_ref": "", "api_key_header": ""}
                     soap = dict(common, protocol="soap", target="soap-fixture", url="https://example.invalid/soap",
