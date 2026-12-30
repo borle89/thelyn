@@ -44,8 +44,7 @@ ROOT=/opt/thelyn
 TAG=v1.1.1-rc.3
 WORK=$(mktemp -d)
 cd "$WORK"
-for asset in release-ed25519.pub.pem SHA256SUMS SHA256SUMS.sig \
-  release-evidence.json RELEASE-NOTES.md core.spdx.json http.spdx.json VERIFY.md; do
+for asset in release-ed25519.pub.pem SHA256SUMS SHA256SUMS.sig; do
   curl -fsSLo "$asset" \
     "https://github.com/borle89/thelyn/releases/download/$TAG/$asset"
 done
@@ -53,6 +52,19 @@ done
 test "$(openssl pkey -pubin -in release-ed25519.pub.pem -outform DER | sha256sum | cut -d' ' -f1)" = a7760e084001d7a5160c9dec46ce10fc8239ef367c4f5af8871a226f5aa59288
 openssl pkeyutl -verify -pubin -inkey release-ed25519.pub.pem \
   -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+
+# The signed checksum list determines which release assets exist.
+# Older final releases may not have a separate release-notes file.
+while read -r hash asset; do
+  asset=${asset#\*}
+  case "$asset" in
+    release-ed25519.pub.pem|release-evidence.json|RELEASE-NOTES.md|core.spdx.json|http.spdx.json|VERIFY.md) ;;
+    *) echo "Unexpected release asset: $asset" >&2; exit 1 ;;
+  esac
+  if [ ! -f "$asset" ]; then
+    curl -fsSLo "$asset" "https://github.com/borle89/thelyn/releases/download/$TAG/$asset"
+  fi
+done < SHA256SUMS
 sha256sum -c SHA256SUMS
 
 git clone --branch "$TAG" --depth 1 https://github.com/borle89/thelyn.git source
@@ -184,6 +196,17 @@ schema, restore the complete verified installation/ownership and volume backup
 using the [recovery guide](PACKAGE-RECOVERY.md), rather than treating image
 rollback as a data rollback. The standard worker's path/service names are based
 on the installation directory, and any newly enabled worker must be stopped
-before restoring the old deployment. Custom deployments should follow their
+before restoring the old deployment. On the standard systemd installation, the
+worker name for your actual installation directory can be determined as follows:
+
+```bash
+ROOT=$(realpath "$ROOT")
+SUFFIX=$(printf '%s' "$ROOT" | sha256sum | cut -c1-16)
+sudo systemctl status "thelyn-ce-update-$SUFFIX.path" "thelyn-ce-update-$SUFFIX.service"
+# If this worker was introduced by the upgrade and no update is running:
+sudo systemctl disable --now "thelyn-ce-update-$SUFFIX.path"
+```
+
+Custom deployments should follow their
 own backup and Compose upgrade procedure. Never remove the installation's volumes
 as an ordinary update step.
