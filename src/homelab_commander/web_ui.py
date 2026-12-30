@@ -1656,8 +1656,8 @@ def main(*, policy_runtime=None, policy_operator=None, policy_resolve=None, cont
                          issue_agent_install=issuer_from_env(os.environ) if operator else None,
                          agent_updates=update_actions(os.environ) if operator else None,
                          agent_uninstalls=uninstall_actions(os.environ) if operator else None,
-                         release_actions=release_actions,
-        update_action=core_update_action, channel_actions=channels, openbao_actions=bao_actions,
+                         release_actions=release_actions, channel_actions=channels, openbao_actions=bao_actions,
+                         core_update_action=core_update,
                          agent_overview=overview_action(os.environ) if operator else None,
                          catalog_reader=catalog_reader, push_service=push_service, push_runtime=push_runtime, incoming_webhooks=web_incoming_webhooks.IncomingWebhookEditor.from_env(os.environ) if operator else None, outgoing_webhooks=web_outgoing_webhooks.OutgoingWebhookEditor.from_env(os.environ) if operator else None, history_store_path=os.environ.get("HOMELAB_COMMANDER_HISTORY_DB"), tune_actions=web_tune.actions(os.environ) if operator else None, tune_apply=tune_apply, tune_package_apply=tune_package_apply, tune_package_worker=web_tune.worker_available if tune_package_apply else None, turnback=web_turnback.from_env(os.environ) if operator else None, uninstall=web_uninstall.from_env(os.environ) if operator else None, triage_actions=triage_actions, ssh_pages=ssh_pages, **policy_kwargs) as server:
             server.serve_forever()
