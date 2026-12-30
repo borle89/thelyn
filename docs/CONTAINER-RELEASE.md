@@ -143,3 +143,34 @@ For a stable release, also exercise upgrading while preserving data and
 configuration, recovery from a failed service, normal operator workflows
 and the actual desktop and mobile user experience.
 A version label alone is not an acceptance result.
+## Update from the Thelyn Web interface
+
+A standard public Community installation using the matching public Core and
+HTTP image pair has an independent host update worker. The Thelyn updates page
+shows an Update button beside the selected channel's genuinely newer published
+version and a direct link to its release notes. Choosing Stable or Beta does
+not start an update. The deliberate Web action uses the existing operator
+policy and self-update queue.
+
+The standard worker consumes that queue on the installation host rather than
+granting the Web container access to the Docker socket. It resolves the published
+release's signed evidence, pulls both exact image digests, uses the existing
+standard upgrade manifest procedure, verifies the Web/Core/MCP services and
+restores the previous image references and manifests if the switch is not
+confirmed. The existing update result states remain visible on the updates page;
+a Core restart may require signing in again.
+
+A manual or customized installation does not assume ownership of its services.
+For an existing **standard public CE** installation, use the matching release
+source and the existing owner account to enable its independent update worker:
+
+```sh
+sudo python3 scripts/self_update_ce.py enable /absolute/path/to/thelyn
+```
+
+This does not install an update. Existing standard upgrades also provision the
+worker when the public image pair is selected. If managing the worker manually
+on a non-systemd host, pass `--manual` to enable and run
+`sudo python3 scripts/self_update_ce.py run /absolute/path/to/thelyn` to process
+a queued job. Continue using the established manual deployment procedure for
+custom/non-public image pairs.

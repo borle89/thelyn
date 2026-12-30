@@ -45,6 +45,7 @@ from . import web_uninstall
 
 # API Targets keeps its own compact list layout without changing shared controls.
 _API_TARGET_STYLE = """
+.release-update-inline{display:inline-block;margin-inline-start:.5rem}
 .api-target-list { list-style:none; padding:0; margin:.7rem 0; }
 .api-target-row { padding:.65rem .8rem; margin:.45rem 0; border:1px solid var(--line); border-radius:.6rem;
   background:var(--paper); overflow-wrap:anywhere; }
@@ -355,7 +356,7 @@ if (button) button.addEventListener('click', async () => {
 
 from .web_ai_clients import PAGES as _AI_CLIENT_PAGES, COPY_PATH as _AI_COPY_PATH, COPY_JS as _AI_COPY_JS
 
-def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=None, audit_path=None, bootstrap=None, oidc=None, issue_approval=None, issue_agent_install=None, agent_updates=None, release_actions=None, agent_overview=None, catalog_reader=None, invocation_policy=None, policy_pages=None, ai_client_pages=None, push_service=None, push_runtime=None, incoming_webhooks=None, outgoing_webhooks=None, history_store_path=None, tune_actions=None, tune_apply=None, tune_package_apply=None, tune_package_worker=None, turnback=None, agent_uninstalls=None, uninstall=None, triage_actions=None, ssh_pages=None, channel_actions=None, openbao_actions=None):
+def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=None, audit_path=None, bootstrap=None, oidc=None, issue_approval=None, issue_agent_install=None, agent_updates=None, release_actions=None, agent_overview=None, catalog_reader=None, invocation_policy=None, policy_pages=None, ai_client_pages=None, push_service=None, push_runtime=None, incoming_webhooks=None, outgoing_webhooks=None, history_store_path=None, tune_actions=None, tune_apply=None, tune_package_apply=None, tune_package_worker=None, turnback=None, agent_uninstalls=None, uninstall=None, triage_actions=None, ssh_pages=None, channel_actions=None, openbao_actions=None, core_update_action=None):
     def triage_actor_display():
         names = None
         if ai_client_pages is not None and hasattr(ai_client_pages,"identity_names"):
@@ -588,6 +589,7 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
         agent_overview_enabled=agent_overview_enabled,
         releases_enabled=releases_enabled,
         release_actions=release_actions,
+        update_action=core_update_action,
         current_catalog=current_catalog,
         read=read,
         _AGENT_OVERVIEW=_AGENT_OVERVIEW,
@@ -1487,6 +1489,9 @@ def make_server(host, port, catalog, *, read=mcp_read, operator=None, editor=Non
             if agent_install_enabled and self.path == _AGENT_INSTALL:
                 self._issue_agent_install()
                 return
+            if releases_enabled and self.path == web_tune_releases.UPDATE_PATH:
+                self._with_live_operation("update",self._submit_core_update)
+                return
             if releases_enabled and self.path in {"/operator/releases/refresh", web_tune_releases.PATH + "/refresh"}:
                 self._refresh_releases()
                 return
@@ -1644,12 +1649,15 @@ def main(*, policy_runtime=None, policy_operator=None, policy_resolve=None, cont
             else:
                 bao_actions = openbao_settings_actions(os.environ)
         push_runtime = bind_web_push(push_service, policy_kwargs.get("policy_pages"))
+        from .web_core_reads import core_update_action
+        core_update = core_update_action(os.environ) if operator and policy_runtime is not None else None
         with make_server(host, port, catalog, read=dispatch, operator=operator, editor=editor,
                          audit_path=audit_path, bootstrap=bootstrap, oidc=oidc, issue_approval=issue_approval,
                          issue_agent_install=issuer_from_env(os.environ) if operator else None,
                          agent_updates=update_actions(os.environ) if operator else None,
                          agent_uninstalls=uninstall_actions(os.environ) if operator else None,
-                         release_actions=release_actions, channel_actions=channels, openbao_actions=bao_actions,
+                         release_actions=release_actions,
+        update_action=core_update_action, channel_actions=channels, openbao_actions=bao_actions,
                          agent_overview=overview_action(os.environ) if operator else None,
                          catalog_reader=catalog_reader, push_service=push_service, push_runtime=push_runtime, incoming_webhooks=web_incoming_webhooks.IncomingWebhookEditor.from_env(os.environ) if operator else None, outgoing_webhooks=web_outgoing_webhooks.OutgoingWebhookEditor.from_env(os.environ) if operator else None, history_store_path=os.environ.get("HOMELAB_COMMANDER_HISTORY_DB"), tune_actions=web_tune.actions(os.environ) if operator else None, tune_apply=tune_apply, tune_package_apply=tune_package_apply, tune_package_worker=web_tune.worker_available if tune_package_apply else None, turnback=web_turnback.from_env(os.environ) if operator else None, uninstall=web_uninstall.from_env(os.environ) if operator else None, triage_actions=triage_actions, ssh_pages=ssh_pages, **policy_kwargs) as server:
             server.serve_forever()

@@ -192,7 +192,8 @@ def wait_receipt(read, states, *, timeout=900, interval=1):
 SCRIPT = r"""(() => {
   const de=document.documentElement.lang==="de";
   const t=(en,ger)=>de?ger:en;
-  const routes=new Set(["/operator/releases/refresh","/operator/tune/thelyn/refresh","/operator/triage/start","/operator/tune/docker/apply","/operator/tune/docker/check","/operator/tune/job","/operator/tune/check","/operator/host-agents/update","/operator/host-agents"]);
+  const routes=new Set(["/operator/releases/refresh","/operator/tune/thelyn/refresh","/operator/tune/thelyn/update","/operator/triage/start","/operator/tune/docker/apply","/operator/tune/docker/check","/operator/tune/job","/operator/tune/check","/operator/host-agents/update","/operator/host-agents"]);
+  if(document.querySelector("[data-core-update-pending]")) setTimeout(()=>location.reload(),3500);
   const storage="thelyn-live-operation";
   const main=()=>document.querySelector("#main");
   const active=new Map();

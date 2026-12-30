@@ -284,6 +284,20 @@ class Worker:
                 plan["phase"] = "main"
                 self.report(plan, "running", "External components removed")
             if plan["phase"] == "main":
+                # Disable the exact standard update worker before removing the
+                # owned installation; never stop an in-flight image switch.
+                for row in self.value["files"]:
+                    if row["path"] == str(Path(row["root"])/"update-worker"):
+                        base="thelyn-ce-update-"+hashlib.sha256(row["root"].encode()).hexdigest()[:16]
+                        directory=Path("/etc/systemd/system")
+                        path_unit,service=base+".path",base+".service"
+                        if (directory/path_unit).is_file():
+                            if subprocess.run(["systemctl","is-active","--quiet",service]).returncode==0:
+                                raise RuntimeError("Thelyn update is running; retry uninstall after it completes")
+                            command("systemctl","disable","--now",path_unit)
+                            for unit in (path_unit,service):
+                                (directory/unit).unlink(missing_ok=True)
+                            command("systemctl","daemon-reload")
                 self.docker.remove_services(self.value["services"]["main"])
                 plan["phase"] = "data"
                 self.report(plan, "running", "Main containers removed")

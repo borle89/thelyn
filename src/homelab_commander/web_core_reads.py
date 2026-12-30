@@ -37,7 +37,7 @@ def actions(env):
                                               str(data.get("triage_operation", "")).startswith("diagnosis.")):
                     data = {**data, "progress": True}
                 conn.settimeout(1 if data == {"session_generation": True} else 90 if data.get("progress") and data.get("operation")=="infrascan.snapshot"
-                                else 60 if "triage_operation" in data else 16)
+                                else 90 if "core_update" in data else 60 if "triage_operation" in data else 16)
                 conn.connect(str(path))
                 conn.sendall(json.dumps(data).encode() + b"\n")
                 with conn.makefile("rb") as stream:
@@ -72,6 +72,22 @@ def triage_actions(env):
             lambda args: request({"triage_operation": args["operation"], "parameters": args["parameters"]}))
 
 
+def core_update_action(env):
+    core=actions(env)
+    if core is None:
+        return None
+    _, request=core
+    def submit(channel,version):
+        return request({"core_update":{"channel":channel,"version":version}})
+    def available():
+        try:
+            return request({"core_update_available":True}).get("available") is True
+        except (OSError,ValueError,TypeError):
+            return False
+    submit.available=available
+    return submit
+
+
 def _payload(response):
     if getattr(response, "isError", False) or len(response.content) != 1:
         raise ValueError("invalid core result")
@@ -81,7 +97,14 @@ def _payload(response):
     return value
 
 
-async def core_result(client, request, triage=None):
+async def core_result(client, request, triage=None, core_update=None):
+    if request == {"core_update_available":True}:
+        return {"available":core_update is not None}
+    if isinstance(request,dict) and set(request)=={"core_update"}:
+        args=request["core_update"]
+        if core_update is None or not isinstance(args,dict) or set(args)!={"channel","version"} or not all(isinstance(v,str) for v in args.values()):
+            raise ValueError("Core update unavailable")
+        return await asyncio.to_thread(core_update,args["channel"],args["version"])
     if request == {"triage_catalog": True}:
         if triage is None:
             raise ValueError("manual diagnosis unavailable")
@@ -119,7 +142,7 @@ async def core_result(client, request, triage=None):
 
 
 @asynccontextmanager
-async def web_reads(client, env, *, triage=None):
+async def web_reads(client, env, *, triage=None, core_update=None):
     path = _path(env)
     if path is None:
         yield
@@ -148,7 +171,7 @@ async def web_reads(client, env, *, triage=None):
                         loop.call_soon_threadsafe(queue.put_nowait, event)
                     async def execute():
                         with web_progress.observe(report):
-                            return await core_result(client, request, triage)
+                            return await core_result(client, request, triage, core_update)
                     task = asyncio.create_task(execute())
                     # The execution is never repeated because the browser disconnected.
                     try:
@@ -165,7 +188,7 @@ async def web_reads(client, env, *, triage=None):
                         await task
                         return
                 else:
-                    result = {"result": await core_result(client, request, triage)}
+                    result = {"result": await core_result(client, request, triage, core_update)}
             except Exception:
                 result = {"error": "Thelyn Web read unavailable"}
             await send(writer, result)

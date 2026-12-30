@@ -23,7 +23,8 @@ class PackageError(RuntimeError):
 
 
 class Packages:
-    def __init__(self, path: Path, compose: Path | list[Path]):
+    def __init__(self, path: Path, compose: Path | list[Path], *, owner=None):
+        self.owner=owner
         self.path = path
         self.compose = (compose,) if isinstance(compose, Path) else tuple(compose)
 
@@ -50,6 +51,8 @@ class Packages:
         fd, scratch = tempfile.mkstemp(prefix=".commander-packages-", dir=self.path.parent)
         try:
             with os.fdopen(fd, "w") as stream:
+                if self.owner is not None:
+                    os.fchown(stream.fileno(), *self.owner)
                 json.dump(state, stream, sort_keys=True)
                 stream.write("\n")
                 stream.flush()
@@ -297,6 +300,25 @@ def self_update_operations(env):
             if request.exists() or request.with_suffix(".running").exists():
                 return {"status": "busy"}
 
+        # The standard CE host worker owns both image flavors. Use the same signed
+        # public selection and durable queue, but do not require a Docker socket
+        # in the service merely to hand a job to the existing host administrator.
+        from . import public_update
+        if env.get("HOMELAB_COMMANDER_SELF_UPDATE_MODE") == public_update.STANDARD:
+            try:
+                channel, version = public_update.selected(env)
+                selected = public_update.evidence(version, expected_channel=channel)
+                if selected["http"]["digest"] != digest or public_update.selected(env,channel,version)!=(channel,version):
+                    return fail("digest_not_in_selected_channel")
+            except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+                return fail("selected_channel_unavailable")
+            with queue._locked():
+                if request.exists() or request.with_suffix(".running").exists():
+                    return {"status":"busy"}
+                job={"status":"queued","image":repository+"@"+digest,"version":version,"channel":channel}
+                queue._write(job)
+                return job
+
         # The updater only switches the local Thelyn engine. Never fall back
         # to another named Docker target or infer a backend from the caller.
         image = repository + "@" + digest
@@ -365,7 +387,7 @@ def self_update_operations(env):
     }
 
 
-def run_update_job(packages, request, repository, *, pre_update=None):
+def run_update_job(packages, request, repository, *, pre_update=None, queue_owner=None):
     running = request.with_suffix(".running")
     result = request.with_suffix(".result")
     queue = Packages(request, ())
@@ -377,7 +399,7 @@ def run_update_job(packages, request, repository, *, pre_update=None):
         if not image.startswith(repository + "@") or not _IMAGE_ID.fullmatch(image.rsplit("@", 1)[-1]):
             raise PackageError("unexpected update image")
         os.replace(request, running)
-        Packages(running, ())._write({**job, "status": "running"})
+        Packages(running, (), owner=queue_owner)._write({**job, "status": "running"})
     old = None
     try:
         old = packages.status().get("mcp", {}).get("current_id")
@@ -397,7 +419,7 @@ def run_update_job(packages, request, repository, *, pre_update=None):
     with queue._locked():
         from .webhook_self_update import record
         record(request, image.rsplit("@", 1)[-1], old, outcome)
-        Packages(result, ())._write({"image": image, **outcome})
+        Packages(result, (), owner=queue_owner)._write({"image": image, **outcome})
         running.unlink()
     return outcome
 

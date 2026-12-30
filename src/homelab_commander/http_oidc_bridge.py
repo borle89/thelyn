@@ -194,13 +194,16 @@ def serve(settings: OidcSettings | None, operator_token: str, authority: str, ho
             from .extensions import background_tasks
             from .web_core_reads import web_reads
 
-            triage = triage_sink = None
+            triage = triage_sink = core_update = update_sink = None
             if policy_runtime is not None and environ.get("HOMELAB_COMMANDER_WEB_CORE_SOCKET"):
                 from .policy_startup import CE_OPERATOR
                 triage, triage_sink = policy_runtime.triage_operator(CE_OPERATOR, environ)
+                core_update, update_sink = policy_runtime.core_update_operator(CE_OPERATOR,environ)
+                if update_sink is not None:
+                    stack.callback(update_sink.close)
                 if triage_sink is not None:
                     stack.callback(triage_sink.close)
-            await stack.enter_async_context(web_reads(op_client, environ, triage=triage))
+            await stack.enter_async_context(web_reads(op_client, environ, triage=triage, core_update=core_update))
             async with background_tasks(environ, op_client):
                 yield
 

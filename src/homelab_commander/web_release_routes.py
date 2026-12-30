@@ -19,6 +19,7 @@ def release_handler(
     releases_enabled,
     release_actions,
     current_catalog,
+    update_action,
     read,
     _AGENT_OVERVIEW,
     _subpage,
@@ -103,18 +104,43 @@ def release_handler(
                             web_tune_releases.PATH + "/refresh")
             self_update = None
             try:
-                if _web_routes(current_catalog()).get("self-update.status") == "operation_query":
+                if _web_routes(current_catalog()).get("self-update.status") in {"operation_query", "operation_job"}:
                     self_update = read({"operation":"self-update.status","parameters":{}})
             except (OSError,ValueError,TypeError,KeyError,GiteaError,ProxmoxError,RestError):
                 self_update = {"status":"unavailable"}
-            body = web_tune_releases.render(status, operator.csrf, _t, agent_page=_AGENT_OVERVIEW,
-                                            refresh_path=refresh_path, self_update=self_update)
             channel_status, _ = self._release_channel_status()
+            body = web_tune_releases.render(status, operator.csrf, _t, agent_page=_AGENT_OVERVIEW,
+                                            refresh_path=refresh_path, self_update=self_update,
+                                            channel_status=channel_status, update_enabled=update_action is not None and (not hasattr(update_action,"available") or update_action.available()))
             channel = {"stable": "Stable", "beta": "Beta"}.get(channel_status.get("channel"), _t("Unavailable", "Nicht verfügbar"))
             body = (f'<p>{_t("Active public update channel", "Aktiver öffentlicher Update-Kanal")}: <strong>{escape(channel)}</strong> '
                     f'<a href="/operator/mcp-settings#update-channel">{_t("Change", "Ändern")}</a></p>'
                     f'<p role="status">{escape(web_tune_releases.public_channel_notice(channel_status, _t))}</p>' + body)
             self._send(200, "text/html; charset=utf-8", _subpage(_t("Thelyn updates", "Thelyn-Updates"), body).encode())
+
+        def _submit_core_update(self):
+            if not self._require_operator():
+                return
+            if update_action is None:
+                self.send_error(503)
+                return
+            try:
+                form = self._local_form(fields=("csrf","channel","version"))
+                if not compare_digest(form["csrf"].encode(), operator.csrf.encode()):
+                    self.send_error(403)
+                    return
+            except (UnicodeError, ValueError, KeyError):
+                self.send_error(400)
+                return
+            try:
+                result = update_action(form["channel"], form["version"])
+            except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
+                self.send_error(503)
+                return
+            if result.get("status") not in {"queued","busy","running","failed_before_switch"}:
+                self.send_error(409)
+                return
+            self._send(303, "text/plain", b"", location=web_tune_releases.PATH)
 
         def _refresh_releases(self):
             if not self._require_operator():

@@ -198,6 +198,37 @@ class PolicyRuntime:
             sink.close()
             raise
 
+    def core_update_operator(self, operator, environ=None):
+        """Use the same central deliberate operator path as existing update submission."""
+        from .api_tools import bindings
+        from .audit import StreamSink, sink_from_env
+        from .server import Server, configured_registry, LEGACY_OPTIONS
+        from . import public_update
+        import json, sys
+        env=dict(os.environ if environ is None else environ)
+        if any(key in env for key in LEGACY_OPTIONS) or not public_update.configured(env):
+            return None, None
+        registry=configured_registry(env)
+        if ("operation_job","self-update.submit") not in bindings(registry):
+            return None,None
+        sink=(sink_from_env(env) if ("HOMELAB_COMMANDER_AUDIT_FILE" in env or
+                                    "HOMELAB_COMMANDER_AUDIT_STDERR" in env) else StreamSink(sys.stderr))
+        def submit(channel, version):
+            selected, tag=public_update.selected(env,channel,version)
+            release=public_update.evidence(tag,expected_channel=selected)
+            # Standard CE updates both package flavors, legacy updates the running flavor.
+            component="http" if (env.get("HOMELAB_COMMANDER_SELF_UPDATE_MODE")==public_update.STANDARD
+                                  or env.get("HOMELAB_COMMANDER_RUNNING_IMAGE","").endswith("-https")) else "core"
+            current=configured_registry(env)
+            server=Server(None,operator.identity,registry=current,audit=sink,
+                          local_tools=frozenset(current),local_writes=frozenset(name for name,tool in current.items() if not tool.read_only),
+                          invocation_policy=self.bind(operator,env),semantic_approval_queue=self.queue)
+            response=server.invoke_operator("self-update.submit",{"digest":release[component]["digest"]})
+            if not isinstance(response,dict) or response.get("isError") is not False:
+                raise ValueError("Update submission unavailable")
+            return json.loads(response["content"][0]["text"])
+        return submit,sink
+
     def child_env(self, base, actor: Actor, *, resume_job: str | None = None, registered_client=False):
         """Trusted parent-to-child startup context, never a public MCP parameter."""
         env = dict(base)

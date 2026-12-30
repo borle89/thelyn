@@ -390,6 +390,17 @@ def main(argv=None):
             for image in (core, http):
                 run(["docker", "image", "inspect", image], capture=True)
         capture_inventory(root)
+        # The source-tree path is also needed for in-process installer callers.
+        if str(SOURCE/"scripts") not in sys.path:
+            sys.path.insert(0,str(SOURCE/"scripts"))
+        from self_update_ce import public_images, provision as provision_update
+        if public_images(core,http):
+            provision_update(root,automatic=True)
+            # Update worker is part of the installed configuration, tracked by
+            # the same owner manifest for standard uninstall.
+            value=json.loads(manifest.read_text())
+            value["files"].append({"root":str(root),"path":str(root/"update-worker"),"kind":"configuration"})
+            manifest.write_text(json.dumps(value,indent=2)+"\n")
         provision(root, state, manifest, automatic=not args.manual_uninstall_worker)
         start_services(root)
         verify_services(root, args.web_port, args.mcp_port, address=address, web_mode=args.web_mode)

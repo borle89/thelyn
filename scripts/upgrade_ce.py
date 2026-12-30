@@ -114,6 +114,26 @@ def main(argv=None):
             raise
         # The old image/state must remain available for the documented rollback.
         # Never remove volumes, credentials, operator accounts or policy.
+        if str(Path(__file__).resolve().parent) not in sys.path:
+            sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from self_update_ce import public_images, provision as provision_update
+        if public_images(args.core_image,args.http_image):
+            if not (root/"update-worker").exists():
+                provision_update(root,automatic=True)
+                # Retain exact ownership for existing standard installation.
+                manifest=root/"uninstall-ownership.json"
+                if manifest.is_file():
+                    value=json.loads(manifest.read_text())
+                    if not any(item.get("path")==str(root/"update-worker") for item in value["files"]):
+                        value["files"].append({"root":str(root),"path":str(root/"update-worker"),"kind":"configuration"})
+                        manifest.write_text(json.dumps(value,indent=2)+"\n")
+                    state=root.with_name(root.name+"-uninstall")
+                    if state.is_dir():
+                        run([sys.executable,Path(__file__).resolve().parents[1]/"src/homelab_commander/full_uninstall.py",
+                             "refresh","--state",state,"--manifest",manifest])
+                        worker=state/"worker.py"
+                        if worker.is_file():
+                            shutil.copyfile(Path(__file__).resolve().parents[1]/"src/homelab_commander/full_uninstall.py",worker)
         compose(root, "up", "-d", "--no-build", "--pull", "never")
         print(f"Updated deployment using {actual_mode} Web access; verify Web and MCP readiness and existing operator sign-in.")
         return 0
