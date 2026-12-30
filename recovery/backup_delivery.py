@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 import encrypted_recovery as encrypted
-import rootine_recovery as recovery
+import thelyn_recovery as recovery
 
 SHA = re.compile(r"[a-f0-9]{64}\Z")
 

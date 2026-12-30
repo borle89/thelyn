@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"syscall"
 
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/hostpackages"
 )
 
 const packageRequestName = "package-request.json"

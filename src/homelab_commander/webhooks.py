@@ -432,7 +432,7 @@ def embedded_receiver(settings: Settings, authority: str, *, resolve=resolve_tok
 
 
 def main(argv=None):
-    cli = argparse.ArgumentParser(prog="commander-webhooks")
+    cli = argparse.ArgumentParser(prog="thelyn-webhooks")
     cli.add_argument("--bind", default="127.0.0.1")
     cli.add_argument("--port", type=int, default=8783)
     args = cli.parse_args(argv)

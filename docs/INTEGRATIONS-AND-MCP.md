@@ -10,7 +10,7 @@ Thelyn is a self-hosted administration platform. MCP is an interface to its core
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
-homelab-commander-mcp
+thelyn-mcp
 ```
 
 Configure the command as a local stdio server in your MCP client. It opens no network port. Without additional policy or an approval service, access depends on the local launch context and configuration. Existing installations with a Thelyn identity, policy, or approval socket keep using that configuration. Audit events go to stderr by default unless an audit destination is configured.
@@ -45,13 +45,14 @@ Thelyn must already be able to reach the intended SSH account. Add the verified 
 
 Use `operation_discover` with `{"module":"host-agent"}` to list actions. Then call `operation_query` with `{"operation":"host-agent.health","parameters":{"target":"linux-test"}}`. Expect the configured alias, `status: ok`, and `protocol: 1`. For a known systemd service, query `host-agent.service_status` with `target` and `unit`. Installing the agent alone grants no permissions.
 
+<a id="connect-a-linux-host-with-a-dedicated-commander-ssh-key"></a>
 ## Connect a Linux host with a dedicated Thelyn SSH key
 
 This route does not need the host agent on the target. Existing SSH profiles and agents are unchanged.
 
 1. For Compose, set `COMMANDER_SSH_STATE=/var/lib/commander/ssh` inside the existing persistent state volume. The runtime variable inside the container is `HOMELAB_COMMANDER_SSH_STATE`. The process account owns that directory. Thelyn creates a separate key per target; do not copy private keys.
-2. On the target's trusted console, obtain the fingerprint of an SSH host key actually in use, for example `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. In the Thelyn environment, run `commander-ssh prepare linux-test --host 192.0.2.10 --port 22 --user operator --fingerprint SHA256:…`, substituting your values. Thelyn checks the network host key against the fingerprint before creating the key pair.
-3. Run the returned command once on the target **as the chosen account**. It appends only the public key. Back in Thelyn, run `commander-ssh test linux-test`. Success requires an actual login to that account with its dedicated key.
+2. On the target's trusted console, obtain the fingerprint of an SSH host key actually in use, for example `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. In the Thelyn environment, run `thelyn-ssh prepare linux-test --host 192.0.2.10 --port 22 --user operator --fingerprint SHA256:…`, substituting your values. Thelyn checks the network host key against the fingerprint before creating the key pair.
+3. Run the returned command once on the target **as the chosen account**. It appends only the public key. Back in Thelyn, run `thelyn-ssh test linux-test`. Success requires an actual login to that account with its dedicated key.
 4. The `host-agent` provider still offers `health` and `service_status` for that alias. Managed SSH targets run these without the separate agent program. Administration uses the configured SSH account's permissions.
 
 If the SSH host key changes, the connection fails. Obtain the new fingerprint from a trusted source rather than bypassing verification. The Thelyn environment needs `ssh`, `ssh-keygen`, and `ssh-keyscan`.

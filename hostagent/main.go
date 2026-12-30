@@ -17,8 +17,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"rootine/hostagent/internal/agentupdate"
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/agentupdate"
+	"thelyn/hostagent/internal/hostpackages"
 
 	"net/url"
 	"os"
@@ -643,14 +643,14 @@ func serveSession(ctx context.Context, base *url.URL, id identity, key ed25519.P
 
 func run(ctx context.Context, args []string, input io.Reader) error {
 	if len(args) == 0 {
-		return errors.New("usage: rootine-host-agent enroll|connect")
+		return errors.New("usage: thelyn-host-agent enroll|connect")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	mode := args[0]
 	state := flags.String("state", "", "path to agent identity")
 	server := flags.String("server", "", "HTTP or HTTPS server origin for enrollment")
 	ca := flags.String("ca-file", "", "optional CA certificate file")
-	systemUpdater := flags.Bool("system-updater", os.Getenv("ROOTINE_AGENT_SYSTEM_UPDATER") == "1", "hand exact updates to the installed SYSTEM one-shot")
+	systemUpdater := flags.Bool("system-updater", systemUpdaterDefault(), "hand exact updates to the installed SYSTEM one-shot")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -772,4 +772,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// The previous environment setting remains valid for deployed drop-ins.
+func systemUpdaterDefault() bool {
+	if value, ok := os.LookupEnv("THELYN_AGENT_SYSTEM_UPDATER"); ok {
+		return value == "1"
+	}
+	return os.Getenv("ROOTINE_AGENT_SYSTEM_UPDATER") == "1"
 }

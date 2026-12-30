@@ -891,7 +891,7 @@ def _managed_read(alias, target, operation, unit=None):
 def ssh_main(argv=None):
     import argparse
     import sys
-    parser = argparse.ArgumentParser(prog="commander-ssh")
+    parser = argparse.ArgumentParser(prog="thelyn-ssh")
     parser.add_argument("--state-dir", type=Path)
     sub = parser.add_subparsers(dest="action", required=True)
     prepare = sub.add_parser("prepare")
@@ -1145,7 +1145,7 @@ def gateway_main(argv=None):
     import stat
     import sys
 
-    parser = argparse.ArgumentParser(prog="commander-agent-gateway")
+    parser = argparse.ArgumentParser(prog="thelyn-agent-gateway")
     parser.add_argument("--state-dir", type=Path, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     pair = commands.add_parser("pair")

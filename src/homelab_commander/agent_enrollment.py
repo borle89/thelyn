@@ -26,7 +26,7 @@ def issuer_from_env(environ=None):
         digest=env.get("HOMELAB_COMMANDER_AGENT_BINARY_SHA256"),
         updater_url=env.get("HOMELAB_COMMANDER_AGENT_UPDATER_BINARY_URL"),
         updater_digest=env.get("HOMELAB_COMMANDER_AGENT_UPDATER_BINARY_SHA256"),
-        user=env.get("HOMELAB_COMMANDER_AGENT_SERVICE_USER"),
+        user=env.get("THELYN_AGENT_SERVICE_USER", env.get("HOMELAB_COMMANDER_AGENT_SERVICE_USER")),
         ca_pem=None,
     )
     ca = env.get("HOMELAB_COMMANDER_AGENT_CA_FILE")

@@ -16,7 +16,7 @@ No pages, credentials, data or operator actions are cached or replayed.
 
 ## Optional browser notifications
 
-The standard Commander image includes `pywebpush` and the standard Web UI
+The standard Thelyn image includes `pywebpush` and the standard Web UI
 composition stores the automatically generated VAPID key and subscriptions in
 its persistent `commander-state` volume. An optional `COMMANDER_WEB_PUSH_SUBJECT`
 may be a `mailto:` or HTTPS contact URI; it is not required. No notification

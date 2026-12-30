@@ -49,9 +49,9 @@ class ReleaseCheckTests(unittest.TestCase):
 
     def test_installed_commander_uses_actual_versioned_image_reference(self):
         image = "HOMELAB_COMMANDER_RUNNING_IMAGE"
-        self.assertEqual(installed_commander({image: "registry.test:3000/rootine/core:v0.5.0-https"}, "0.0.1"), "v0.5.0")
-        self.assertIsNone(installed_commander({image: "registry.test/rootine/core:latest"}, "0.0.1"))
-        self.assertIsNone(installed_commander({image: "registry.test/rootine/core:v0.5.0@sha256:" + "0" * 64}, "0.0.1"))
+        self.assertEqual(installed_commander({image: "registry.test:3000/thelyn/core:v0.5.0-https"}, "0.0.1"), "v0.5.0")
+        self.assertIsNone(installed_commander({image: "registry.test/thelyn/core:latest"}, "0.0.1"))
+        self.assertIsNone(installed_commander({image: "registry.test/thelyn/core:v0.5.0@sha256:" + "0" * 64}, "0.0.1"))
         self.assertEqual(installed_commander({}, "0.0.1"), "0.0.1")
 
     def test_hourly_cache_manual_refresh_and_stale_result(self):

@@ -1581,7 +1581,7 @@ def main(*, policy_runtime=None, policy_operator=None, policy_resolve=None, cont
             try:
                 oidc = WebOIDC.from_env(os.environ, account=bootstrap)
             except (OIDCError, ValueError):
-                print("homelab-commander: browser OIDC unavailable; local login remains active", file=sys.stderr)
+                print("thelyn: browser OIDC unavailable; local login remains active", file=sys.stderr)
         issuer_path = os.environ.get("HOMELAB_COMMANDER_WEB_APPROVAL_ISSUER_SOCKET")
         if issuer_path and not Path(issuer_path).is_absolute():
             raise ValueError
@@ -1608,7 +1608,7 @@ def main(*, policy_runtime=None, policy_operator=None, policy_resolve=None, cont
             try:
                 push_service = web_push.from_env(os.environ)
             except (ImportError, OSError, ValueError, sqlite3.Error):
-                print("homelab-commander: optional browser notifications unavailable", file=sys.stderr)
+                print("thelyn: optional browser notifications unavailable", file=sys.stderr)
         policy_kwargs = {}
         default_runtime = policy_runtime is None
         if policy_runtime is None and operator is not None:
@@ -1656,7 +1656,7 @@ def main(*, policy_runtime=None, policy_operator=None, policy_resolve=None, cont
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError, RestError, DockerError, GiteaError, ProxmoxError, TargetConfigError):
-        print("homelab-commander: web listener or configuration unavailable", file=sys.stderr)
+        print("thelyn: web listener or configuration unavailable", file=sys.stderr)
         return 2
     finally:
         if tune_apply is not None:

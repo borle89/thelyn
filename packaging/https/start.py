@@ -21,14 +21,14 @@ def main():
             raise ValueError
         host = os.environ.get("COMMANDER_HTTP_BIND", "127.0.0.1")
     except (OSError, KeyError, ValueError, UnicodeError):
-        print("Commander HTTP: check the authority, credential file and port.", file=sys.stderr)
+        print("Thelyn HTTP: check the authority, credential file and port.", file=sys.stderr)
         return 2
 
     from homelab_commander.http_oidc import OidcSettings
     try:
         oidc = OidcSettings.from_environment()
     except ValueError:
-        print("Commander HTTP: check the OAuth provider configuration.", file=sys.stderr)
+        print("Thelyn HTTP: check the OAuth provider configuration.", file=sys.stderr)
         return 2
     from homelab_commander.webhooks import CONFIG, WebhookError, embedded_receiver, load_settings
     try:
@@ -37,13 +37,13 @@ def main():
         webhook = embedded_receiver(load_settings(allow_empty=True), authority,
                                     reload_settings=lambda: load_settings(allow_empty=True)) if os.environ.get(CONFIG) else None
     except (OSError, ValueError, WebhookError):
-        print("Commander HTTP: check the webhook routes and inbox permissions.", file=sys.stderr)
+        print("Thelyn HTTP: check the webhook routes and inbox permissions.", file=sys.stderr)
         return 2
     from homelab_commander.policy_startup import from_environment
     try:
         runtime = from_environment(os.environ)
     except (OSError, ValueError):
-        print("Commander HTTP: check the policy state directory.", file=sys.stderr)
+        print("Thelyn HTTP: check the policy state directory.", file=sys.stderr)
         return 2
     if runtime is not None or oidc is not None or webhook is not None or os.environ.get("HOMELAB_COMMANDER_WEB_CORE_SOCKET"):
         from homelab_commander.http_oidc_bridge import serve

@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     import signal
     import sys
 
-    p = argparse.ArgumentParser(prog="homelab-commander-approvald")
+    p = argparse.ArgumentParser(prog="thelyn-approvald")
     p.add_argument("--state-dir", required=True)
     add_anchor_args(p)
     p.add_argument("--socket", required=True)
@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 svc.close()
     except ApprovalError as exc:
-        print(f"homelab-commander-approvald: refusing to start: {exc}", file=sys.stderr)
+        print(f"thelyn-approvald: refusing to start: {exc}", file=sys.stderr)
         return 2
     return 0
 

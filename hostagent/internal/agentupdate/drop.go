@@ -21,13 +21,17 @@ import (
 )
 
 const (
-	SystemDrop      = "/var/lib/homelab-commander-agent"
-	SystemBinary    = "/opt/homelab-commander-agent/rootine-host-agent"
-	SystemAgentUnit = "homelab-commander-agent.service"
-	requestName     = "update-request.json"
-	binaryName      = "update-candidate.bin"
-	activeName      = "update-active.json"
-	confirmName     = "update-confirm.json"
+	SystemDrop = "/var/lib/homelab-commander-agent"
+	// V1 installed filenames are an upgrade/rollback compatibility contract.
+	RuntimeAgentName    = "rootine-host-agent"
+	RuntimeUpdaterName  = "rootine-agent-updater"
+	SystemBinary        = "/opt/homelab-commander-agent/" + RuntimeAgentName
+	SystemUpdaterBinary = "/opt/homelab-commander-agent/" + RuntimeUpdaterName
+	SystemAgentUnit     = "homelab-commander-agent.service"
+	requestName         = "update-request.json"
+	binaryName          = "update-candidate.bin"
+	activeName          = "update-active.json"
+	confirmName         = "update-confirm.json"
 )
 
 var versionPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$`)

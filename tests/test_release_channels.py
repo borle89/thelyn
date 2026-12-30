@@ -192,6 +192,13 @@ class ReleaseChannelTest(unittest.TestCase):
         self.assertEqual(ref.sha256,"a"*64)
         self.assertIsNone(ref.credential_ref)
         self.assertEqual(requested,["https://api.github.com/repos/fixture/repository/releases/tags/host-agent-v0.3.0-beta.1"])
+        row["assets"][0]["name"] = "thelyn-host-agent-linux-amd64"
+        row["assets"][0]["browser_download_url"] = row["assets"][0]["browser_download_url"].replace("rootine-", "thelyn-")
+        self.assertEqual(resolve("v0.3.0-beta.1", "linux-amd64").sha256, "a"*64)
+        row["assets"].append({**row["assets"][0], "name": "rootine-host-agent-linux-amd64"})
+        with self.assertRaises(ArtifactUnavailable):
+            resolve("v0.3.0-beta.1", "linux-amd64")
+        row["assets"].pop()
         row["draft"]=True
         with self.assertRaises(ArtifactUnavailable):
             resolve("v0.3.0-beta.1","linux-amd64")

@@ -7,7 +7,7 @@ services:
       HOMELAB_COMMANDER_AUDIT_FILE: /var/lib/commander/web-audit.jsonl
     volumes:
       - type: bind
-        source: ${COMMANDER_WEB_UI_AUDIT_FILE:?Set the path to the existing Commander audit file}
+        source: ${COMMANDER_WEB_UI_AUDIT_FILE:?Set the path to the existing Thelyn audit file}
         target: /var/lib/commander/web-audit.jsonl
         bind:
           create_host_path: false

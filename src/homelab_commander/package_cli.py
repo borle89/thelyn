@@ -403,7 +403,7 @@ def run_update_job(packages, request, repository, *, pre_update=None):
 
 
 def main(argv=None):
-    cli = argparse.ArgumentParser(prog="commander-package")
+    cli = argparse.ArgumentParser(prog="thelyn-package")
     cli.add_argument("--state", required=True, type=Path)
     cli.add_argument("--compose", required=True, type=Path, action="append",
                      help="Compose manifest; repeat in override order for overlays")

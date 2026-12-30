@@ -14,7 +14,7 @@ RUN install -d -o 10001 -g 10001 /var/lib/commander
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install --no-cache-dir '.[agent-link,web-push]' && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin commander
-COPY --chmod=0644 recovery/backup_delivery.py recovery/encrypted_recovery.py recovery/rootine_recovery.py /usr/local/lib/turnback/
+COPY --chmod=0644 recovery/backup_delivery.py recovery/encrypted_recovery.py recovery/thelyn_recovery.py recovery/rootine_recovery.py /usr/local/lib/turnback/
 RUN chmod 0755 /usr/local/lib/turnback
 USER 10001:10001
 ENTRYPOINT ["homelab-commander-mcp"]

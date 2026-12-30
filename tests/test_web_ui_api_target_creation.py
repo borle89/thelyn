@@ -73,9 +73,12 @@ class WebTargetCreationTest(unittest.TestCase):
                     self.assertIn(b'data-use-operation-example', landing)
                     self.assertIn(b'src="/navigation.js"', landing)
                     self.assertIn(b'<details open><summary>Operation examples', landing)
+                    self.assertIn(b'"multipart":{"files":["file"]}', landing)
                     form = {"intent":"create", "kind":"rest", "target":"stirling-rest",
                             "url":"https://pdf.invalid", "auth":"api_key", "credential_ref":"stirling",
-                            "resources":json.dumps({"health":{"method":"GET","path":"/api/v1/info/health"}}),
+                            "resources":json.dumps({"health":{"method":"GET","path":"/api/v1/info/health"},
+                                                    "upload":{"method":"POST","path":"/api/v1/storage/files",
+                                                              "multipart":{"files":["file"]}}}),
                             "csrf":operator.csrf, "api_key_header":"X-Tenant-Key"}
                     self.assertEqual(request("POST", form, login=False)[0], 401)
                     self.assertEqual(request("POST", dict(form, csrf="wrong"))[0], 403)
@@ -86,6 +89,7 @@ class WebTargetCreationTest(unittest.TestCase):
                     self.assertEqual(json.loads(rest.read_text())["existing"], existing["existing"])
                     self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["credential_ref"], "stirling")
                     self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["api_key_header"], "X-Tenant-Key")
+                    self.assertEqual(json.loads(rest.read_text())["stirling-rest"]["resources"]["upload"]["multipart"], {"files": ["file"]})
                     self.assertEqual(request("POST", form)[0], 409)
                     parser = Examples()
                     parser.feed(landing.decode())

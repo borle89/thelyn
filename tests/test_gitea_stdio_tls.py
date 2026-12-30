@@ -1,4 +1,4 @@
-"""Loopback HTTPS fixture through Commander without mocking its transport."""
+"""Loopback HTTPS fixture through Thelyn without mocking its transport."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os

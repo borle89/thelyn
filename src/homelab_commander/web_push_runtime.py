@@ -64,7 +64,7 @@ class PushDispatchWorker:
                 # or block approval work. Report once per failure streak, with
                 # no endpoint, exception details, credentials or job content.
                 if not failed:
-                    print("homelab-commander: browser notification dispatch unavailable", file=sys.stderr)
+                    print("thelyn: browser notification dispatch unavailable", file=sys.stderr)
                 failed = True
             if not self._stop.is_set():
                 self._wake.wait(self.interval)
@@ -102,7 +102,7 @@ class PushHTTPServer(ThreadingHTTPServer):
             try:
                 self.push_runtime.start()
             except RuntimeError:
-                print("homelab-commander: browser notification worker unavailable", file=sys.stderr)
+                print("thelyn: browser notification worker unavailable", file=sys.stderr)
         try:
             super().serve_forever(poll_interval=poll_interval)
         finally:

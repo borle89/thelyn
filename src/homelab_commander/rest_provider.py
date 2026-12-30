@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .credentials import resolve_token
 from .gitea import GiteaError
 from .http_headers import api_key_header, configured_headers, resolve_headers
+from .rest_multipart import MultipartSpec
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _PATH = re.compile(r"(?:/[A-Za-z0-9_.~-]+)+/?")
@@ -54,7 +55,7 @@ def _contains(value, token):
 
 def _operation(base, credential, auth, resource, entry, extra_headers, key_header):
     if (not _name(resource) or not isinstance(entry, dict)
-            or set(entry) - {"method", "path", "query", "body", "description"}):
+            or set(entry) - {"method", "path", "query", "body", "multipart", "description"}):
         raise ValueError
     method, path = entry["method"], entry["path"]
     if not isinstance(path, str):
@@ -72,9 +73,17 @@ def _operation(base, credential, auth, resource, entry, extra_headers, key_heade
             or (body and method in ("GET", "HEAD")) or not isinstance(description, str)):
         raise ValueError
 
+    multipart = None
+    if "multipart" in entry:
+        if body or method in ("GET", "HEAD"):
+            raise ValueError
+        multipart = MultipartSpec.parse(entry["multipart"], _name)
+
     required = ({"path": {"type": "object", "additionalProperties": False,
                           "properties": {name: {"type": "string"} for name in slots},
                           "required": slots}} if slots else {})
+    if multipart is not None:
+        required["multipart"] = multipart.schema()
     optional = {}
     if query:
         optional["query"] = {"type": "object", "additionalProperties": False,
@@ -93,7 +102,8 @@ def _operation(base, credential, auth, resource, entry, extra_headers, key_heade
                         for value in values.values())
                 and isinstance(q, dict) and set(q) <= set(query)
                 and all(isinstance(value, str) for value in q.values())
-                and ("body" not in args or isinstance(args["body"], dict)))
+                and ("body" not in args or isinstance(args["body"], dict))
+                and (multipart is None or multipart.valid(args["multipart"], _MAX)))
 
     def invoke(**kwargs):
         q = kwargs.get("query", {})
@@ -114,7 +124,9 @@ def _operation(base, credential, auth, resource, entry, extra_headers, key_heade
             raise RestError("REST header or credential unavailable") from None
         try:
             data = None
-            if "body" in kwargs:
+            if multipart is not None:
+                headers["Content-Type"], data = multipart.encode(kwargs.get("multipart"), _MAX)
+            elif "body" in kwargs:
                 data = json.dumps(kwargs["body"], allow_nan=False).encode("utf-8")
                 if len(data) > _MAX:
                     raise ValueError

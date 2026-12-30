@@ -48,6 +48,11 @@ def local_gateway(path, reply):
 
 
 class HostCatalogueTest(unittest.TestCase):
+    def test_existing_error_names_keep_exact_classification(self):
+        for old in ("Host is not configured in Commander", "Managed SSH host is not configured in Commander"):
+            self.assertEqual(classify_host_error(old), classify_host_error(old.replace("Commander", "Thelyn")))
+            self.assertEqual(classify_host_error(old)[0], "-t/CORE/004")
+
     def make_server(self):
         registry = {tool.name: tool for tool in api_tools(
             Tool, {"host-agent": host_client.host_agent_api_operations()})}
@@ -80,7 +85,7 @@ class HostCatalogueTest(unittest.TestCase):
                 unknown = self.request(server, "secret-like-unknown-target")
                 invalid = self.request(server, "secret-like-unknown-target", "service_status", unit="not-an-unit")
             expected = ("Unknown host target; use operation_discover to find a configured target"
-                        if hasattr(host_client, "_resolve_outbound") else "Host is not configured in Commander")
+                        if hasattr(host_client, "_resolve_outbound") else "Host is not configured in Thelyn")
             self.assertEqual(unknown["content"][0]["text"], expected)
             self.assertEqual(self.assert_error(unknown, "-t/CORE/004", "unknown_target", "not_dispatched")
                              ["discovery_tool"], "operation_discover")

@@ -25,14 +25,14 @@ import (
 	"syscall"
 	"time"
 
-	"rootine/hostagent/internal/agentupdate"
+	"thelyn/hostagent/internal/agentupdate"
 )
 
 const uninstallDomain = "commander-agent-uninstall-v1\x00"
 
 var uninstallUnits = []string{"homelab-commander-agent.service", "homelab-commander-agent-update.service", "homelab-commander-agent-update.path"}
 var packageUnits = []string{"homelab-commander-agent-packages.service", "homelab-commander-agent-packages.path"}
-var uninstallAppNames = map[string]bool{"rootine-host-agent": true, "rootine-agent-updater": true, "owned-files.json": true, "installer-files.json": true, "server-ca.pem": true, "created-account": true}
+var uninstallAppNames = map[string]bool{agentupdate.RuntimeAgentName: true, agentupdate.RuntimeUpdaterName: true, "owned-files.json": true, "installer-files.json": true, "server-ca.pem": true, "created-account": true}
 
 type uninstallIdentity struct {
 	Server string `json:"server"`
@@ -181,7 +181,7 @@ func validateUninstallOwned(app, units, state string) (string, error) {
 	if json.Unmarshal(raw, &inv) != nil || (len(inv.Files) != 4 && len(inv.Files) != 6) {
 		return "", errors.New("installer ownership inventory unavailable")
 	}
-	expected := map[string]bool{"rootine-agent-updater": true}
+	expected := map[string]bool{agentupdate.RuntimeUpdaterName: true}
 	for _, unit := range uninstallUnits {
 		expected[unit] = true
 	}
@@ -202,7 +202,7 @@ func validateUninstallOwned(app, units, state string) (string, error) {
 		}
 		delete(expected, file.Path)
 		path := filepath.Join(units, file.Path)
-		if file.Path == "rootine-agent-updater" {
+		if file.Path == agentupdate.RuntimeUpdaterName {
 			path = filepath.Join(app, file.Path)
 		}
 		data, err := readUninstallFile(path, 128<<20, &root)
@@ -298,7 +298,7 @@ func removeUninstallOwned(ctx context.Context, app, units, state, account string
 	if err := os.RemoveAll(state); err != nil {
 		return err
 	}
-	for _, name := range []string{"server-ca.pem", "created-account", "owned-files.json", "installer-files.json", "rootine-host-agent", "rootine-agent-updater"} {
+	for _, name := range []string{"server-ca.pem", "created-account", "owned-files.json", "installer-files.json", agentupdate.RuntimeAgentName, agentupdate.RuntimeUpdaterName} {
 		if err := os.Remove(filepath.Join(app, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

@@ -661,7 +661,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
 
-    p = argparse.ArgumentParser(prog="homelab-commander-approve", description="Operator tool for bound one-time approvals.")
+    p = argparse.ArgumentParser(prog="thelyn-approve", description="Operator tool for bound one-time approvals.")
     p.add_argument("--state-dir", required=True)
     add_anchor_args(p)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -686,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
             print(issue_grant(ns.state_dir, anchor, principal=ns.principal, action=ns.action,
                               approval_class=ns.approval_class, args=args, ttl_seconds=ns.ttl).id)
     except (ValueError, RecursionError, ApprovalError):
-        print("homelab-commander-approve: refused", file=sys.stderr)
+        print("thelyn-approve: refused", file=sys.stderr)
         return 2
     return 0
 

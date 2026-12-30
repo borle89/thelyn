@@ -1,6 +1,6 @@
 """Opt-in real agent process fixture; requires disposable systemctl test double.
 
-Set ROOTINE_TEST_OBSERVATION_STATE_FILE to the state file read by an externally
+Set THELYN_TEST_OBSERVATION_STATE_FILE to the state file read by an externally
 provided /usr/bin/systemctl fixture. This test never replaces systemctl itself.
 Use only an isolated test container, never a real host.
 """
@@ -16,17 +16,17 @@ import unittest
 from homelab_commander.host_client import AgentGateway, AgentRegistry, make_agent_app
 
 
-@unittest.skipUnless(os.environ.get("ROOTINE_TEST_AGENT_BINARY")
-                     and os.environ.get("ROOTINE_TEST_OBSERVATION_STATE_FILE")
+@unittest.skipUnless(os.environ.get("THELYN_TEST_AGENT_BINARY")
+                     and os.environ.get("THELYN_TEST_OBSERVATION_STATE_FILE")
                      and importlib.util.find_spec("aiohttp")
                      and importlib.util.find_spec("cryptography"),
                      "built agent and disposable systemctl state fixture required")
 class DurableObservationIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_process_restart_while_offline(self):
         from aiohttp import web
-        state_file = Path(os.environ["ROOTINE_TEST_OBSERVATION_STATE_FILE"])
+        state_file = Path(os.environ["THELYN_TEST_OBSERVATION_STATE_FILE"])
         state_file.write_text("active")
-        cmd = os.environ["ROOTINE_TEST_AGENT_BINARY"]
+        cmd = os.environ["THELYN_TEST_AGENT_BINARY"]
         registry = AgentRegistry(":memory:")
         gateway = AgentGateway(registry)
         runner = None

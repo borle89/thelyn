@@ -21,7 +21,7 @@ def sha(data):
 
 
 async def trial(args, secure, failure=None, *, account_exists=True):
-    with tempfile.TemporaryDirectory(prefix="rootine-install-") as work:
+    with tempfile.TemporaryDirectory(prefix="thelyn-install-") as work:
         tmp = Path(work)
         cert, key = tmp / "cert", tmp / "key"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -67,7 +67,7 @@ async def trial(args, secure, failure=None, *, account_exists=True):
         script = render_agent_install(server=origin, bundle_url=asset_origin + "/agent-download",
                                       digest=pair["agent"]["sha256"],
                                       updater_url=asset_origin + "/updater-download", updater_digest=updater_digest,
-                                      user="agent", ca_pem=cert.read_text(), code=code, inventory=inventory)
+                                      user="rootine-agent", ca_pem=cert.read_text(), code=code, inventory=inventory)
         for old, new in (("/opt/homelab-commander-agent", tmp / "app"),
                          ("/var/lib/homelab-commander-agent", tmp / "state"),
                          ("/etc/systemd/system", tmp / "units"), ("/run/systemd/system", tmp / "systemd")):
@@ -86,9 +86,9 @@ async def trial(args, secure, failure=None, *, account_exists=True):
             "chown": ':',
             "runuser": 'shift 3; exec "$@"',
             "systemctl": 'printf "%s\n" "$*" >> "$CALLS"',
-            "getent": '[ "$1" = passwd ] && [ "$2" = agent ] && test -f "$ACCOUNT"',
-            "useradd": 'test ! -e "$ACCOUNT" && test "$1 $2 $3" = "--system --no-create-home --user-group" && test "$6" = --shell && test "$8 $9" = "-- agent" && touch "$ACCOUNT" && echo create >> "$ACCOUNT_LOG"',
-            "userdel": 'test "$*" = "-- agent" && rm "$ACCOUNT" && echo delete >> "$ACCOUNT_LOG"',
+            "getent": '[ "$1" = passwd ] && [ "$2" = thelyn-agent ] && test -f "$ACCOUNT"',
+            "useradd": 'test ! -e "$ACCOUNT" && test "$1 $2 $3" = "--system --no-create-home --user-group" && test "$6" = --shell && test "$8 $9" = "-- thelyn-agent" && touch "$ACCOUNT" && echo create >> "$ACCOUNT_LOG"',
+            "userdel": 'test "$*" = "-- thelyn-agent" && rm "$ACCOUNT" && echo delete >> "$ACCOUNT_LOG"',
         }
         for name, body in commands.items():
             f = fake / name
@@ -139,7 +139,8 @@ async def trial(args, secure, failure=None, *, account_exists=True):
             ]
             agent_unit = (units / "homelab-commander-agent.service").read_text()
             updater_unit = (units / "homelab-commander-agent-update.service").read_text()
-            assert "User=agent" in agent_unit and "--system-updater" in agent_unit
+            assert "User=thelyn-agent" in agent_unit and "--system-updater" in agent_unit
+            assert "Alias=thelyn-agent.service" in agent_unit
             assert "Type=oneshot" in updater_unit and "--system-worker" in updater_unit
             assert "/update-request.json" in (units / "homelab-commander-agent-update.path").read_text()
             command = shlex.split(next(l.split("=", 1)[1] for l in agent_unit.splitlines()

@@ -51,7 +51,7 @@ func ownedRecord(version, platform, digest string) (ownedInventory, error) {
 	if !validRef(Request{Version: version, SHA256: digest}) || (platform != "linux-amd64" && platform != "linux-arm64") {
 		return ownedInventory{}, errors.New("invalid installed agent reference")
 	}
-	return ownedInventory{1, version, platform, []ownedFile{{"rootine-host-agent", digest}}}, nil
+	return ownedInventory{1, version, platform, []ownedFile{{RuntimeAgentName, digest}}}, nil
 }
 
 func readBounded(path string) ([]byte, error) {

@@ -16,8 +16,8 @@ from agent_release_inventory import verify_release
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 MACHINES = {"amd64": 62, "arm64": 183}
-ASSET_PREFIX = "rootine-host-agent-linux-"
-UPDATER_PREFIX = "rootine-agent-updater-linux-"
+ASSET_PREFIX = "thelyn-host-agent-linux-"
+UPDATER_PREFIX = "thelyn-agent-updater-linux-"
 
 
 def staged_asset(path, arch):
@@ -32,7 +32,7 @@ def staged_asset(path, arch):
             "size_bytes": path.stat().st_size}
 
 
-def stage(version, destination, go, *, updater_package="./cmd/rootine-agent-updater"):
+def stage(version, destination, go, *, updater_package="./cmd/thelyn-agent-updater"):
     if len(version) > 63 or not VERSION.fullmatch(version):
         raise ValueError("version must be an exact vMAJOR.MINOR.PATCH or prerelease tag")
     destination = destination.resolve()
@@ -47,7 +47,7 @@ def stage(version, destination, go, *, updater_package="./cmd/rootine-agent-upda
     native_arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
     if platform.system() != "Linux":
         native_arch = None
-    with tempfile.TemporaryDirectory(prefix=".rootine-agent-release-", dir=destination.parent) as temp:
+    with tempfile.TemporaryDirectory(prefix=".thelyn-agent-release-", dir=destination.parent) as temp:
         output = Path(temp) / "assets"
         output.mkdir()
         def build(component, package):
@@ -88,7 +88,7 @@ def stage(version, destination, go, *, updater_package="./cmd/rootine-agent-upda
             sums.append(f"{hashlib.sha256(encoded).hexdigest()}  {inventory_name}\n")
         sums.extend(f"{e['sha256']}  {e['asset']}\n" for e in assets + updater)
         (output / "SHA256SUMS").write_text("".join(sums), encoding="ascii")
-        manifest = {"schema_version": 1, "component": "rootine-host-agent", "version": version,
+        manifest = {"schema_version": 1, "component": "thelyn-host-agent", "version": version,
                     "release_tag": f"host-agent-{version}", "go_toolchain": go_version, "artifacts": assets}
         if updater:
             manifest["updaters"] = updater
@@ -116,7 +116,7 @@ def main():
     parser.add_argument("--version", required=True, help="exact agent release tag")
     parser.add_argument("--output", required=True, type=Path, help="new directory under an existing parent")
     parser.add_argument("--go", default="go")
-    parser.add_argument("--updater-package", default="./cmd/rootine-agent-updater",
+    parser.add_argument("--updater-package", default="./cmd/thelyn-agent-updater",
                         help="local Go package for the separate supervisor binary")
     args = parser.parse_args()
     try:

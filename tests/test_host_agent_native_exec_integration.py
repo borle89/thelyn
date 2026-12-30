@@ -15,7 +15,7 @@ from homelab_commander.policy_startup import CE_OPERATOR, PolicyRuntime
 
 @unittest.skipUnless(all(importlib.util.find_spec(n) for n in ("aiohttp", "cryptography")),
                      "agent-link dependencies required")
-@unittest.skipUnless(os.environ.get("ROOTINE_TEST_AGENT_BINARY"), "a built native Go agent is needed")
+@unittest.skipUnless(os.environ.get("THELYN_TEST_AGENT_BINARY"), "a built native Go agent is needed")
 class NativeHostExecIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_real_native_exec_mcp_pipeline_central_decisions_and_exit_states(self):
         with tempfile.TemporaryDirectory(prefix="native-exec-fixture-") as work:
@@ -43,7 +43,7 @@ class NativeHostExecIntegrationTest(unittest.IsolatedAsyncioTestCase):
                         pass
                     await asyncio.sleep(.05)
                 self.assertTrue(socket_path.exists(), "gateway socket did not become available")
-                binary = os.environ["ROOTINE_TEST_AGENT_BINARY"]
+                binary = os.environ["THELYN_TEST_AGENT_BINARY"]
                 state = folder / "identity.json"
                 env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                        "PYTHONPATH": os.environ.get("PYTHONPATH", str(Path.cwd() / "src")),

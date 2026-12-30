@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/hostpackages"
 	"strings"
 	"testing"
 )

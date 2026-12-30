@@ -1,7 +1,7 @@
 # Optional overlay; preserve existing login and Web UI configuration.
 services:
   web-ui:
-    image: ${COMMANDER_WEB_PUSH_IMAGE:?Set the Web Push-enabled Commander Web UI image}
+    image: ${COMMANDER_WEB_PUSH_IMAGE:?Set the Web Push-enabled Thelyn Web UI image}
     environment:
       HOMELAB_COMMANDER_WEB_PUSH_STATE: /commander-web-push-state
       HOMELAB_COMMANDER_WEB_PUSH_SUBJECT: ${COMMANDER_WEB_PUSH_SUBJECT:-}

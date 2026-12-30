@@ -1,5 +1,5 @@
 # Optional Turnback integration; use with existing operator Web UI overlays.
-# All paths must already exist and be accessible to the existing Commander UID.
+# All paths must already exist and be accessible to the existing Thelyn UID.
 services:
   web-ui:
     environment:
@@ -11,7 +11,7 @@ services:
         bind:
           create_host_path: false
   turnback-backup:
-    image: ${COMMANDER_MCP_IMAGE:?Set Commander image reference}
+    image: ${COMMANDER_MCP_IMAGE:?Set Thelyn image reference}
     entrypoint: ["python3", "-m", "homelab_commander.turnback_scheduler"]
     restart: unless-stopped
     environment:
@@ -32,7 +32,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${COMMANDER_TURNBACK_SSH_STATE_DIR:?Use the existing Commander managed SSH profile directory}
+        source: ${COMMANDER_TURNBACK_SSH_STATE_DIR:?Use the existing Thelyn managed SSH profile directory}
         target: /turnback-ssh
         read_only: true
         bind:

@@ -31,7 +31,7 @@ These checks do not replace the live procedure below.
   service and Compose one-off containers as controls. Record their immutable
   IDs. Docker Engine API 1.41+ gives the documented single-sample semantics.
 - Install the candidate wheel into a throwaway venv. Start its
-  `homelab-commander-mcp` stdio command from a neutral directory. Point
+  `thelyn-mcp` stdio command from a neutral directory. Point
   `HOMELAB_COMMANDER_PROXMOX_CONFIG`,
   `HOMELAB_COMMANDER_CREDENTIALS_CONFIG`,
   `HOMELAB_COMMANDER_DOCKER_SOCKET` and

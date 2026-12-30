@@ -125,7 +125,7 @@ class ManualDNSUITests(unittest.TestCase):
 
     def test_synthetic_forwarding_chain_failure_and_result_ui(self):
         # The fixture actually forwards once; the second upstream query is
-        # Commander's independent check, not an asserted forwarding path.
+        # Thelyn's independent check, not an asserted forwarding path.
         good = self.query("diagnosis.dns_chain", target="fixture")
         self.assertEqual(self.client.calls, 1)
         self.assertEqual(self.upstream.calls, 2)

@@ -2,7 +2,7 @@
 set -eu
 : "${DRILL_ID:?fixture identifier required}"
 case "$DRILL_ID" in (*[!a-z0-9-]*|'') exit 2 ;; esac
-prefix="rootine-core-drill-$DRILL_ID"
+prefix="thelyn-core-drill-$DRILL_ID"
 # The CI checkout and packages must be the exact reviewed sources.
 test "$(git -C core-candidate rev-parse HEAD)" = "$(git rev-parse HEAD)"
 test "$(git -C recovery-candidate rev-parse HEAD)" = "$(git rev-parse HEAD)"

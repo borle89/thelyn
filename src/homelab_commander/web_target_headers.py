@@ -513,6 +513,8 @@ def _protocol_examples(translate):
     return (
         f'<details open><summary>{translate("Operation examples", "Beispiele für Aufrufe")}</summary>'
         '<p>REST</p><pre data-operation-example="rest">{"status":{"method":"GET","path":"/health"}}</pre>'
+        '<p>REST multipart/form-data</p><pre>{"upload":{"method":"POST","path":"/files",'
+        '"multipart":{"files":["file"]}}}</pre>'
         '<p>SOAP 1.1</p><pre data-operation-example="soap">{"status":{"mode":"read","namespace":"urn:example",'
         '"operation":"GetStatus","action":"urn:example#GetStatus"}}</pre>'
         '<p>WebSocket</p><pre data-operation-example="websocket">{"status":{"mode":"read","message":{"type":"get_states","id":1}}}</pre>'

@@ -8,6 +8,7 @@ from urllib.request import Request, build_opener
 from .agent_artifacts import ArtifactRef, ArtifactUnavailable, _ReleaseRedirect
 from .release_check import version_key
 from .release_channels import choose_public
+from .agent_release_naming import AGENT_RUNTIME_NAME, select_agent_asset
 
 
 def public_release_source(repository, *, opener=None):
@@ -56,12 +57,19 @@ def public_release_source(repository, *, opener=None):
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ArtifactUnavailable("public Agent release asset not confirmed") from None
 
+    def select_asset(row, platform, updater=False):
+        try:
+            return select_agent_asset({item["name"] for item in row["assets"]
+                                       if item.get("state") == "uploaded"}, platform, updater)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise ArtifactUnavailable("public Agent release asset not confirmed") from None
+
     def resolve(version, platform):
         machine = platform.removesuffix("-updater")
         if machine not in agent_platforms or platform not in (machine, machine + "-updater"):
             raise ArtifactUnavailable("invalid Agent platform")
         row = release(version)
-        name = ("rootine-agent-updater-" if platform.endswith("-updater") else "rootine-host-agent-") + machine
+        name = select_asset(row, machine, platform.endswith("-updater"))
         return asset(row, version, platform, name)
 
     def catalog():
@@ -76,8 +84,8 @@ def public_release_source(repository, *, opener=None):
         row = release(version)
         bundles = {}
         for platform in agent_platforms:
-            agent = asset(row, version, platform, "rootine-host-agent-" + platform)
-            updater = asset(row, version, platform + "-updater", "rootine-agent-updater-" + platform)
+            agent = asset(row, version, platform, select_asset(row, platform))
+            updater = asset(row, version, platform + "-updater", select_asset(row, platform, True))
             inventory = asset(row, version, platform, "owned-files-" + platform + ".json")
             try:
                 if inventory.size_bytes is None or inventory.size_bytes > 65536:
@@ -88,7 +96,7 @@ def public_release_source(repository, *, opener=None):
                     raise ValueError("inventory digest mismatch")
                 value = json.loads(raw)
                 if value != {"schema_version":1,"version":version,"platform":platform,
-                             "files":[{"path":"rootine-host-agent","sha256":agent.sha256}]}:
+                             "files":[{"path":AGENT_RUNTIME_NAME,"sha256":agent.sha256}]}:
                     raise ValueError("inventory does not match package")
             except (OSError, ValueError, TypeError):
                 raise ArtifactUnavailable("public Agent inventory unavailable") from None

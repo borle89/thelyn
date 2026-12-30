@@ -22,13 +22,13 @@ from homelab_commander.host_client import AgentRegistry, _gateway_call, serve_ag
 
 @unittest.skipUnless(all(importlib.util.find_spec(n) for n in ("aiohttp", "cryptography")),
                      "agent-link dependencies required")
-@unittest.skipUnless(os.environ.get("ROOTINE_TEST_AGENT_BINARY"), "a built native Go agent is needed")
+@unittest.skipUnless(os.environ.get("THELYN_TEST_AGENT_BINARY"), "a built native Go agent is needed")
 @unittest.skipUnless(shutil.which("openssl"), "TLS fixture needs openssl")
 class NativeReleaseAndProfileIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def test_real_authenticated_catalog_and_manual_hourly_native_profile_refresh(self):
         from aiohttp import web
 
-        binary = os.environ["ROOTINE_TEST_AGENT_BINARY"]
+        binary = os.environ["THELYN_TEST_AGENT_BINARY"]
         installed = subprocess.check_output([binary, "--version"], text=True).strip()
         match = re.match(r"^v(\d+)\.(\d+)\.(\d+)", installed)
         self.assertIsNotNone(match)

@@ -126,7 +126,7 @@ class Server:
     def _note_failure(self) -> None:
         # Constant message, once per process; the counter keeps the full tally.
         if self.audit_failures == 0:
-            print("homelab-commander: audit write failed", file=sys.stderr, flush=True)
+            print("thelyn: audit write failed", file=sys.stderr, flush=True)
         self.audit_failures += 1
 
     def record_lifecycle(self, outcome: str) -> None:
@@ -601,7 +601,7 @@ def main(*, runtime=None, actor=None, resume_job=None) -> int:
         from .webhook_defaults import configure as configure_webhooks
         configure_webhooks(env)
     except (OSError, ValueError):
-        print("homelab-commander: default webhook state unavailable", file=sys.stderr)
+        print("thelyn: default webhook state unavailable", file=sys.stderr)
         return 2
     if runtime is None and actor is None and resume_job is None:
         from .policy_startup import from_environment, LOCAL_STDIO
@@ -609,16 +609,16 @@ def main(*, runtime=None, actor=None, resume_job=None) -> int:
             runtime = from_environment(env)
             actor = LOCAL_STDIO if runtime is not None else None
         except (OSError, ValueError):
-            print("homelab-commander: policy state unavailable", file=sys.stderr)
+            print("thelyn: policy state unavailable", file=sys.stderr)
             return 2
     if (runtime is None) != (actor is None) or (resume_job is not None and runtime is None):
-        print("homelab-commander: incomplete trusted runtime policy context", file=sys.stderr)
+        print("thelyn: incomplete trusted runtime policy context", file=sys.stderr)
         return 2
     legacy = any(key in env for key in LEGACY_OPTIONS)
     try:
         policy = load_policy(env.get("HOMELAB_COMMANDER_POLICY")) if legacy else None
     except PolicyError as exc:
-        print(f"homelab-commander: refusing to start: {exc}", file=sys.stderr)
+        print(f"thelyn: refusing to start: {exc}", file=sys.stderr)
         return 2
     identity = (env.get("HOMELAB_COMMANDER_IDENTITY") or None) if legacy else "local-operator"
     try:
@@ -627,12 +627,12 @@ def main(*, runtime=None, actor=None, resume_job=None) -> int:
         else:
             sink = StreamSink(sys.stderr)
     except AuditConfigError as exc:
-        print(f"homelab-commander: refusing to start: {exc}", file=sys.stderr)
+        print(f"thelyn: refusing to start: {exc}", file=sys.stderr)
         return 2
     try:
         approvals = store_from_env(env) if legacy else None
     except ApprovalError as exc:
-        print(f"homelab-commander: refusing to start: {exc}", file=sys.stderr)
+        print(f"thelyn: refusing to start: {exc}", file=sys.stderr)
         sink.close()
         return 2
     from .proxmox import ProxmoxError
@@ -642,7 +642,7 @@ def main(*, runtime=None, actor=None, resume_job=None) -> int:
     try:
         registry = configured_registry(env, legacy=legacy)
     except (RestError, TargetConfigError, ProxmoxError, GiteaError, DockerError):
-        print("homelab-commander: refusing to start: invalid configured targets", file=sys.stderr)
+        print("thelyn: refusing to start: invalid configured targets", file=sys.stderr)
         sink.close()
         return 2
     kwargs = {}
@@ -661,7 +661,7 @@ def main(*, runtime=None, actor=None, resume_job=None) -> int:
     try:
         server.record_lifecycle("start")
     except AuditError:
-        print("homelab-commander: refusing to start: audit sink not writable", file=sys.stderr)
+        print("thelyn: refusing to start: audit sink not writable", file=sys.stderr)
         sink.close()
         return 2
     # Invalid UTF-8 must neither crash the loop nor be silently repaired: undecodable bytes

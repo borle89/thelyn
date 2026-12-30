@@ -1,4 +1,4 @@
-// rootine-agent-updater is the deployment-owned SYSTEM one-shot.
+// Thelyn agent updater is the deployment-owned SYSTEM one-shot.
 package main
 
 import (
@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"rootine/hostagent/internal/agentupdate"
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/agentupdate"
+	"thelyn/hostagent/internal/hostpackages"
 )
 
 var agentVersion = "dev"
@@ -31,7 +31,7 @@ func validateSystemWorker() error {
 	}{
 		{app, true},
 		{agentupdate.SystemBinary, false},
-		{filepath.Join(app, "rootine-agent-updater"), false},
+		{filepath.Join(app, agentupdate.RuntimeUpdaterName), false},
 	} {
 		info, err := os.Lstat(entry.path)
 		if err != nil || (entry.dir && !info.IsDir()) || (!entry.dir && !info.Mode().IsRegular()) ||
@@ -84,7 +84,7 @@ func systemWorker(recoverOnly bool) error {
 		// lets the existing update ExecStopPost finish before removing it.
 		return exec.Command("/usr/bin/systemd-run", "--no-block", "--collect", "--unit=homelab-commander-agent-uninstall",
 			"--property=After=homelab-commander-agent-update.service", "--property=TimeoutStartSec=120",
-			filepath.Join(app, "rootine-agent-updater"), "--system-uninstall", job).Run()
+			filepath.Join(app, agentupdate.RuntimeUpdaterName), "--system-uninstall", job).Run()
 	}
 	return agentupdate.ActivateSystem(context.Background(), agentupdate.SystemDrop, i)
 }

@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 import encrypted_recovery as encrypted
-import rootine_recovery as recovery
+import thelyn_recovery as recovery
 
 
 class EncryptedRecoveryTest(unittest.TestCase):

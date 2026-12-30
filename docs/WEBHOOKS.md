@@ -73,7 +73,7 @@ Diagnoseaktion sind fest eingebaut; Empfang allein startet nichts.
 ## Separater Empfänger als Alternative
 
 Beide Dienste können dasselbe gepinnte Thelyn-Image verwenden. Der
-Webhooks-Dienst setzt seinen Startbefehl auf `commander-webhooks --bind 0.0.0.0`
+Webhooks-Dienst setzt seinen Startbefehl auf `thelyn-webhooks --bind 0.0.0.0`
 (Port 8783). Nur an das interne Ingress-Netz hängen; TLS und öffentliche
 Erreichbarkeit liegen beim vorhandenen Reverse Proxy. Der Listener benötigt
 keinen Docker-Socket. Config und Credentials werden lesend gemountet; nur das

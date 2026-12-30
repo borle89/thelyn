@@ -110,10 +110,10 @@ account. The optional inventory is the release's `owned-files-<platform>.json`;
 `--ca-file` supplies a public CA for downloading artifacts when needed.
 
 ```sh
-commander-agent-gateway --state-dir /var/lib/homelab-commander/gateway repair \
-  --server https://commander.example --bundle-url https://releases.example/rootine-host-agent-linux-amd64 \
-  --bundle-sha256 AGENT_SHA256 --updater-url https://releases.example/rootine-agent-updater-linux-amd64 \
-  --updater-sha256 UPDATER_SHA256 --user rootine-agent \
+thelyn-agent-gateway --state-dir /var/lib/homelab-commander/gateway repair \
+  --server https://commander.example --bundle-url https://releases.example/thelyn-host-agent-linux-amd64 \
+  --bundle-sha256 AGENT_SHA256 --updater-url https://releases.example/thelyn-agent-updater-linux-amd64 \
+  --updater-sha256 UPDATER_SHA256 --user thelyn-agent \
   --inventory-file /path/to/owned-files-linux-amd64.json
 ```
 

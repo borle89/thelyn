@@ -190,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     (all as the witness user, which must differ from the approval and MCP users)."""
     import argparse
 
-    p = argparse.ArgumentParser(prog="homelab-commander-witness")
+    p = argparse.ArgumentParser(prog="thelyn-witness")
     p.add_argument("--dir", required=True, help="private (0700) witness state directory, ideally an independent volume/host")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="first deployment: create anchor with a new epoch (refuses existing)")
@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
                 finally:
                     svc.close()
     except ApprovalError as exc:
-        print(f"homelab-commander-witness: refused: {exc}", file=sys.stderr)
+        print(f"thelyn-witness: refused: {exc}", file=sys.stderr)
         return 2
     return 0
 

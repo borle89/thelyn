@@ -7,6 +7,7 @@
 !recovery/
 !recovery/backup_delivery.py
 !recovery/encrypted_recovery.py
+!recovery/thelyn_recovery.py
 !recovery/rootine_recovery.py
 **/__pycache__/
 **/*.py[cod]

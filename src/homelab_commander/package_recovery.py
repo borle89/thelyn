@@ -142,7 +142,7 @@ class Recovery:
 
 
 def main(argv=None):
-    cli = argparse.ArgumentParser(prog="commander-recovery")
+    cli = argparse.ArgumentParser(prog="thelyn-recovery")
     cli.add_argument("--state", required=True, type=Path, help="existing commander-package selection")
     cli.add_argument("--compose", required=True, type=Path, action="append",
                      help="same Compose files and ordering as commander-package")

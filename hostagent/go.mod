@@ -1,4 +1,4 @@
-module rootine/hostagent
+module thelyn/hostagent
 
 go 1.22
 

@@ -1,4 +1,4 @@
-"""Drive the real Commander stdio entry point with only Gitea I/O faked."""
+"""Drive the real Thelyn stdio entry point with only Gitea I/O faked."""
 import io
 import json
 import os

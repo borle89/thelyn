@@ -1,5 +1,5 @@
 #!/bin/sh
-# Exercise a built Commander wheel in a fresh venv against local fixtures only.
+# Exercise a built Thelyn wheel in a fresh venv against local fixtures only.
 set -eu
 if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
     printf '%s\n' 'Usage: sh packaging/verify_installed_wheel.sh path/to/commander.whl' >&2

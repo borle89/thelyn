@@ -1,4 +1,4 @@
-"""Exercise Commander operational pages through their native HTTP server."""
+"""Exercise Thelyn operational pages through their native HTTP server."""
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -32,7 +32,7 @@ class OperatorPagesTests(unittest.TestCase):
         def read(args):
             self.read_calls.append(args)
             return {"sources": [{"source": "docker", "target": "known-target", "status": "complete",
-                                 "items": [{"id": "mcp", "name": "Commander", "state": "running"},
+                                 "items": [{"id": "mcp", "name": "Thelyn", "state": "running"},
                                            {"id": "site", "name": "Paperless", "state": "exited"}]}]}
 
         self.server = make_server("127.0.0.1", 0, {"operations": [
@@ -85,7 +85,7 @@ class OperatorPagesTests(unittest.TestCase):
         status, body = self.call("GET", "/inventory?q=pApErLeSs")
         self.assertEqual(status, 200)
         self.assertIn("Paperless", body)
-        self.assertNotIn(">Commander ·", body)
+        self.assertNotIn(">Thelyn ·", body)
         self.assertIn("1 of 2 entries", body)
         self.assertEqual(self.read_calls, [{"operation": "infrascan.snapshot", "parameters": {}}])
         self.assertEqual(self.call("GET", "/inventory?q=x&q=y")[0], 400)

@@ -13,6 +13,7 @@ import sqlite3
 import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+from .agent_release_naming import agent_asset_names
 
 CHECK_INTERVAL = 3600
 PAGE_SIZE = 100
@@ -56,7 +57,7 @@ def normalize_releases(rows):
         names = {asset["name"] for asset in assets
                  if isinstance(asset, dict) and isinstance(asset.get("name"), str)
                  and asset.get("state", "uploaded") == "uploaded"}
-        platforms = [platform for platform in _PLATFORMS if f"rootine-host-agent-{platform}" in names]
+        platforms = [platform for platform in _PLATFORMS if names.intersection(agent_asset_names(platform))]
         catalog.append({"component": "agent" if agent else "commander", "tag": tag, "version": version,
                         "preview": row.get("prerelease") is True or not key[3], "platforms": platforms})
         tags.add(tag)

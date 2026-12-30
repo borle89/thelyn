@@ -1,6 +1,6 @@
 # Append -f compose.audit.yaml to either operator UI setup.
 # COMMANDER_WEB_UI_AUDIT_FILE must be the same existing host file that the
-# Commander MCP writes through HOMELAB_COMMANDER_AUDIT_FILE. It must be
+# Thelyn MCP writes through HOMELAB_COMMANDER_AUDIT_FILE. It must be
 # readable by the web-ui service user. This does not enable auditing by
 # itself, change host permissions, or grant permission to approve actions.
 services:
@@ -9,7 +9,7 @@ services:
       HOMELAB_COMMANDER_WEB_AUDIT_FILE: /commander-audit/events.jsonl
     volumes:
       - type: bind
-        source: ${COMMANDER_WEB_UI_AUDIT_FILE:?Set the path to the existing Commander audit file}
+        source: ${COMMANDER_WEB_UI_AUDIT_FILE:?Set the path to the existing Thelyn audit file}
         target: /commander-audit/events.jsonl
         read_only: true
         bind:

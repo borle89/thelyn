@@ -1,4 +1,5 @@
 """Render enrollment and repair scripts; shared shell preamble is explicit."""
+from .agent_release_naming import AGENT_RUNTIME_NAME
 import re
 from .agent_link_codec import _decode_link
 
@@ -170,6 +171,7 @@ Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
+Alias=thelyn-agent.service
 UNIT
 chmod 0644 "$unit_tmp"
 if ! ln -- "$unit_tmp" "$unit"; then
@@ -379,17 +381,18 @@ def render_agent_install(*, server, bundle_url, digest, updater_url, updater_dig
     if not repair:
         _decode_link(code, 32)
     ca_pem = ca_pem or ""
-    delimiter = "ROOTINE_AGENT_INSTALL"
+    delimiter = "THELYN_AGENT_INSTALL"
     while delimiter in ca_pem.splitlines():
         delimiter += "_"
     settings = dict(server=server, binary_url=bundle_url, digest=digest,
                     updater_url=updater_url, updater_digest=updater_digest,
-                    agent_user=user, ca_pem=ca_pem, pairing_code=code or "")
+                    agent_user=("thelyn-agent" if user == "rootine-agent" and not repair else user), ca_pem=ca_pem, pairing_code=code or "")
+    # V1 runtime names remain fixed for repair/rollback with released workers.
     settings.update(inventory_version="", inventory_platform="")
     # Fixed release packaging definitions; never request-selected content.
     settings["updater_unit_template"] = '[Unit]\nDescription=Apply one explicitly staged Thelyn Host Agent update\n\n[Service]\nType=oneshot\nExecStart=/opt/homelab-commander-agent/rootine-agent-updater --system-worker\nExecStopPost=/opt/homelab-commander-agent/rootine-agent-updater --system-recover\nTimeoutStartSec=90\nTimeoutStopSec=45'
     settings["updater_path_template"] = '[Unit]\nDescription=Trigger the Thelyn Host Agent updater for a staged request\n\n[Path]\nPathExists=/var/lib/homelab-commander-agent/update-request.json\nUnit=homelab-commander-agent-update.service\n\n[Install]\nWantedBy=multi-user.target'
-    settings["package_unit_template"] = '[Unit]\nDescription=Apply one explicitly staged host package job\n\n[Service]\nType=oneshot\nExecStart=/opt/homelab-commander-agent/rootine-agent-updater --system-packages\nTimeoutStartSec=30min'
+    settings["package_unit_template"] = '[Unit]\nDescription=Apply one explicitly staged Thelyn host package job\n\n[Service]\nType=oneshot\nExecStart=/opt/homelab-commander-agent/rootine-agent-updater --system-packages\nTimeoutStartSec=30min'
     settings["package_path_template"] = '[Unit]\nDescription=Trigger the host package job worker\n\n[Path]\nPathExists=/var/lib/homelab-commander-agent/package-request.json\nPathExists=/var/lib/homelab-commander-agent/package-active.json\nUnit=homelab-commander-agent-packages.service\n\n[Install]\nWantedBy=multi-user.target'
     if inventory is not None:
         if (not isinstance(inventory, dict)
@@ -398,7 +401,7 @@ def render_agent_install(*, server, bundle_url, digest, updater_url, updater_dig
                 or not isinstance(inventory["version"], str) or len(inventory["version"]) > 64
                 or not re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", inventory["version"])
                 or inventory["platform"] not in ("linux-amd64", "linux-arm64")
-                or inventory["files"] != [{"path": "rootine-host-agent", "sha256": digest}]):
+                or inventory["files"] != [{"path": AGENT_RUNTIME_NAME, "sha256": digest}]):
             raise ValueError("invalid selected agent release inventory")
         settings.update(inventory_version=inventory["version"], inventory_platform=inventory["platform"])
     assignments = "\n".join(f"{key}={quote(value)}" for key, value in settings.items())

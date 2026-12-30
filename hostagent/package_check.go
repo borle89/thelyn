@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/hostpackages"
 )
 
 type packageCandidate = hostpackages.Candidate

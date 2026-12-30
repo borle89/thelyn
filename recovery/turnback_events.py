@@ -1,4 +1,4 @@
-"""Write redacted Turnback event receipts without depending on the Commander service."""
+"""Write redacted Turnback event receipts without depending on the Thelyn service."""
 import hashlib
 import json
 import logging

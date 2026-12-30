@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"rootine/hostagent/internal/agentupdate"
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/agentupdate"
+	"thelyn/hostagent/internal/hostpackages"
 )
 
 // The systemd path unit watches the fixed request marker. No command, local
@@ -27,7 +27,7 @@ func systemUpdateHooks(drop, executable string, tlsConfig *tls.Config) agentUpda
 	packageReady := func(ctx context.Context) bool {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		if err := exec.CommandContext(ctx, "/opt/homelab-commander-agent/rootine-agent-updater", "--supports-package-jobs").Run(); err != nil {
+		if err := exec.CommandContext(ctx, agentupdate.SystemUpdaterBinary, "--supports-package-jobs").Run(); err != nil {
 			return false
 		}
 		return exec.CommandContext(ctx, "/usr/bin/systemctl", "is-active", "--quiet", "homelab-commander-agent-packages.path").Run() == nil
@@ -35,7 +35,7 @@ func systemUpdateHooks(drop, executable string, tlsConfig *tls.Config) agentUpda
 	receiptReady := func(ctx context.Context) bool {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, "/opt/homelab-commander-agent/rootine-agent-updater", "--supports-update-receipts").Run() == nil
+		return exec.CommandContext(ctx, agentupdate.SystemUpdaterBinary, "--supports-update-receipts").Run() == nil
 	}
 	return agentUpdateHooks{
 		UpdateReceipt: func(ctx context.Context, job string) (any, error) {
@@ -61,7 +61,7 @@ func systemUpdateHooks(drop, executable string, tlsConfig *tls.Config) agentUpda
 		},
 		PackageStatus: func(id string) (hostpackages.Result, error) { return agentupdate.PackageStatus(drop, id) },
 		Uninstall: func(ctx context.Context, job string) error {
-			if err := exec.CommandContext(ctx, "/opt/homelab-commander-agent/rootine-agent-updater", "--supports-uninstall").Run(); err != nil {
+			if err := exec.CommandContext(ctx, agentupdate.SystemUpdaterBinary, "--supports-uninstall").Run(); err != nil {
 				return errors.New("installed updater predates uninstall support")
 			}
 			if !flight.TryLock() {

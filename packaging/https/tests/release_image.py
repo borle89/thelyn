@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as work:
             raise TimeoutError("Launcher did not bind")
         assert reply.status_code == 401, reply.status_code
         asyncio.run(asyncio.wait_for(check(base, credential), timeout=20))
-        print("Release image: denied anonymous MCP access; installed Commander handshake, list and call passed")
+        print("Release image: denied anonymous MCP access; installed Thelyn handshake, list and call passed")
     finally:
         if proc.poll() is None:
             proc.terminate()

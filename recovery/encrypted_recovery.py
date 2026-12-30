@@ -13,7 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 
-import rootine_recovery as recovery
+import thelyn_recovery as recovery
 
 GENERATION = re.compile(r"turnback-\d{8}T\d{12}Z\.cms\Z")
 

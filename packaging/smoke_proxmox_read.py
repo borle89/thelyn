@@ -1,11 +1,11 @@
-"""Read-only acceptance probe for an installed Commander and configured Proxmox."""
+"""Read-only acceptance probe for an installed Thelyn and configured Proxmox."""
 import argparse
 import json
 import subprocess
 
 
 def smoke(argv, node, kind, vmid, timeout=30):
-    # Keep the older CLI spelling, but use Commander's public kind in MCP.
+    # Keep the older CLI spelling, but use Thelyn's public kind in MCP.
     kind = "container" if kind == "lxc" else kind
     target = {"node": node, "kind": kind, "vmid": vmid}
     frames = [

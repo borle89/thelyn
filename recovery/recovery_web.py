@@ -12,7 +12,7 @@ import urllib.parse
 import uuid
 
 import encrypted_recovery as encrypted
-import rootine_recovery as recovery
+import thelyn_recovery as recovery
 from turnback_events import record, WATCHDOG_ENV
 
 
@@ -62,8 +62,8 @@ body{{font:1rem system-ui;max-width:44rem;margin:3rem auto;padding:0 1rem;color:
 main{{padding:1.5rem;border:1px solid #9aadb5;border-radius:.75rem}}label{{display:block;margin:1rem 0}}
 select,input,button{{font:inherit;padding:.6rem;max-width:100%;box-sizing:border-box}}button{{margin:.4rem}}
 </style><main><h1>Turnback Recovery</h1>
-<p>Independent recovery · no connection to Commander required.</p>
-<p>Verify an encrypted backup or restore its verified files to a new staging directory. This does not start, replace or overwrite Commander.</p>
+<p>Independent recovery · no connection to Thelyn required.</p>
+<p>Verify an encrypted backup or restore its verified files to a new staging directory. This does not start, replace or overwrite Thelyn.</p>
 {notice}<form method="post" action="/recover">
 <input type="hidden" name="token" value="{self.server.form_token}">
 <label>Backup generation<br><select name="generation" required{disabled}>{options}</select></label>
@@ -122,7 +122,7 @@ select,input,button{{font:inherit;padding:.6rem;max-width:100%;box-sizing:border
                 record("turnback.recovery_succeeded",
                        {"incident_id":incident,"recovery_ref":target.name,"outcome":"succeeded","target":"staged_restore"},
                        attempt)
-                self.page(200, f"Staged restore succeeded ({entries} entries): {target.name}. Commander was not started.")
+                self.page(200, f"Staged restore succeeded ({entries} entries): {target.name}. Thelyn was not started.")
         except (OSError, recovery.RecoveryError, tarfile.TarError, ValueError):
             if action == "restore":
                 record("turnback.recovery_failed",

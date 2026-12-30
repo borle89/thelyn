@@ -4,7 +4,7 @@ Thelyn has three related but distinct recovery workflows. Neither a
 successful image probe nor a successful file restore alone proves the
 whole installation is operational again.
 
-- **Package rollback:** the installed `commander-recovery` command
+- **Package rollback:** the installed `thelyn-recovery` command
   checks an existing local image and can select a previously recorded
   healthy package for the next stdio launch. It does not restore data.
   See the host-side commands below.
@@ -50,7 +50,7 @@ external systems are separate acceptance questions.
 
 Recovery is a host-side command shipped with Thelyn, not an MCP tool, remote
 service, or infrastructure-backup product. Run it from the install environment
-that has the `commander-package` CLI and access to the same Docker context. It
+that has the `thelyn-package` CLI and access to the same Docker context. It
 needs neither an AI nor a running Thelyn instance. Keep the host-side command, package
 state, Compose files and at least one previous image available independently of
 the running Thelyn image.
@@ -60,9 +60,9 @@ as normal Thelyn startup. Use image-only runtime manifests; the recovery
 probe does not build or pull images:
 
 ```sh
-commander-recovery --state ./versions.json --compose ./compose.mcp.yaml diagnose
-commander-recovery --state ./versions.json --compose ./compose.mcp.yaml repair
-commander-package  --state ./versions.json --compose ./compose.mcp.yaml run mcp
+thelyn-recovery --state ./versions.json --compose ./compose.mcp.yaml diagnose
+thelyn-recovery --state ./versions.json --compose ./compose.mcp.yaml repair
+thelyn-package  --state ./versions.json --compose ./compose.mcp.yaml run mcp
 ```
 
 - **Diagnose**: Run a one-off copy with the exact selected local image and the

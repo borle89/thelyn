@@ -32,7 +32,7 @@ class GitStdioTests(unittest.TestCase):
         self.head = self.git(self.editor, "rev-parse", "HEAD").strip()
 
     def author(self, path):
-        self.git(path, "config", "user.name", "Commander Fixture")
+        self.git(path, "config", "user.name", "Thelyn Fixture")
         self.git(path, "config", "user.email", "commander@example.invalid")
 
     def git(self, path, *args):

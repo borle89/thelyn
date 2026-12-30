@@ -1,4 +1,4 @@
-"""Local Commander launch and compatibility with previously configured deployments."""
+"""Local Thelyn launch and compatibility with previously configured deployments."""
 from __future__ import annotations
 
 import json

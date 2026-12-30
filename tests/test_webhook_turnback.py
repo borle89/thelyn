@@ -1,4 +1,4 @@
-"""Independent Turnback sources and real notification sink, no running Commander."""
+"""Independent Turnback sources and real notification sink, no running Thelyn."""
 import json
 import os
 from pathlib import Path

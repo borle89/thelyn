@@ -14,9 +14,9 @@ stdlib-only CLI also runs directly on Linux with Python 3.11 or later.
    before putting it back into service.
 
 ```sh
-python3 recovery/rootine_recovery.py create /offline/source /backups/example
-python3 recovery/rootine_recovery.py verify /backups/example
-python3 recovery/rootine_recovery.py restore /backups/example /restore/example
+python3 recovery/thelyn_recovery.py create /offline/source /backups/example
+python3 recovery/thelyn_recovery.py verify /backups/example
+python3 recovery/thelyn_recovery.py restore /backups/example /restore/example
 ```
 
 The destinations must not exist. Use a Linux filesystem supporting atomic
@@ -45,20 +45,20 @@ existing privileged backup account manage the output; do not broaden permissions
 to share it.
 
 ```sh
-docker build -t rootine-recovery:local recovery
+docker build -t thelyn-recovery:local recovery
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount type=bind,src=/offline/source,dst=/source,readonly \
   --mount type=bind,src=/backups,dst=/backups \
-  rootine-recovery:local create /source /backups/example
+  thelyn-recovery:local create /source /backups/example
 
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount type=bind,src=/backups,dst=/backups,readonly \
-  rootine-recovery:local verify /backups/example
+  thelyn-recovery:local verify /backups/example
 
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   --mount type=bind,src=/backups,dst=/backups,readonly \
   --mount type=bind,src=/restore,dst=/restore \
-  rootine-recovery:local restore /backups/example /restore/example
+  thelyn-recovery:local restore /backups/example /restore/example
 ```
 
 The command only prints operation status and entry count, or a fixed reason code.

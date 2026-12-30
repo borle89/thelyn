@@ -1,4 +1,5 @@
 """One-host, explicit outbound agent updates and durable result tracking."""
+from .agent_release_naming import AGENT_RUNTIME_NAME
 import asyncio
 from contextlib import asynccontextmanager
 import re
@@ -27,7 +28,7 @@ def build_update_request(artifact, version, artifact_platform):
     """Build the existing wire request before protocol validation or sending."""
     spec = {key: artifact[key] for key in ("version", "artifact_url", "sha256")}
     inventory = {"schema_version": 1, "version": version, "platform": artifact_platform,
-                 "files": [{"path": "rootine-host-agent", "sha256": spec["sha256"]}]}
+                 "files": [{"path": AGENT_RUNTIME_NAME, "sha256": spec["sha256"]}]}
     request = {"operation": "update", "inventory": inventory, **spec}
     return request
 

@@ -1,4 +1,4 @@
-"""External MCP tests through Commander's public dispatch; no live endpoints."""
+"""External MCP tests through Thelyn's public dispatch; no live endpoints."""
 from email.message import Message
 from io import BytesIO, StringIO
 import json

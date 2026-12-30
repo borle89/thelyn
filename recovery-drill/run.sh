@@ -7,7 +7,7 @@ case "$DRILL_ID" in
 esac
 test -f recovery-candidate/recovery/Dockerfile
 
-prefix="rootine-recovery-drill-$DRILL_ID"
+prefix="thelyn-recovery-drill-$DRILL_ID"
 export DRILL_IMAGE="$prefix-app:fixture"
 recovery="$prefix-recovery:fixture"
 old="$prefix-old"

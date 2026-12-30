@@ -10,7 +10,7 @@ import unittest
 
 import backup_delivery as delivery
 import encrypted_recovery as encrypted
-import rootine_recovery as recovery
+import thelyn_recovery as recovery
 
 
 class LocalTransport:

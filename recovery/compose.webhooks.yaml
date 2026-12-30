@@ -1,4 +1,4 @@
-# Optional overlay for the independent Turnback host. No Commander service required.
+# Optional overlay for the independent Turnback host. No Thelyn service required.
 services:
   recovery:
     environment:
@@ -8,7 +8,7 @@ services:
       - "${TURNBACK_EVENT_RECEIPTS:?Set independent event receipt directory}:/turnback-events"
       - "${TURNBACK_WATCHDOG_STATE_DIR:?Set independent watchdog state directory}:/watchdog-state:ro"
   turnback-notifications:
-    image: ${TURNBACK_NOTIFICATION_IMAGE:?Set the verified Commander image containing the standalone webhook worker}
+    image: ${TURNBACK_NOTIFICATION_IMAGE:?Set the verified Thelyn image containing the standalone webhook worker}
     restart: unless-stopped
     entrypoint: ["commander-webhook-out"]
     environment:

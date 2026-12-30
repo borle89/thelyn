@@ -17,7 +17,7 @@ From the repository root, an already-built binary can be exercised against
 the Python gateway's loopback integration suite:
 
 ```sh
-ROOTINE_TEST_AGENT_BINARY=/absolute/path/to/hostagent PYTHONPATH=src \
+THELYN_TEST_AGENT_BINARY=/absolute/path/to/hostagent PYTHONPATH=src \
   python3 -m unittest discover -s tests -p test_host_agent_tls_integration.py
 ```
 
@@ -80,7 +80,7 @@ URLs and SHA-256 values from the same platform entry in `install_pairs` in
 the release manifest:
 
 ```sh
-commander-agent-gateway --state-dir /state/agent-link pair linux-host \
+thelyn-agent-gateway --state-dir /state/agent-link pair linux-host \
   --server https://thelyn.example:18444 \
   --bundle-url <agent-https-asset> --bundle-sha256 <agent-digest> \
   --updater-url <updater-https-asset> --updater-sha256 <updater-digest> \
@@ -157,7 +157,21 @@ verified binary's own release version and digest.
 Each manual update is bound to the exact selected version/platform/digest.
 The fixed worker records the new inventory only after replacement health
 and matching confirmation; a failed activation restores the prior inventory.
-V1 lists only `rootine-host-agent`, the file this release currently updates.
+The v1 update inventory lists only `rootine-host-agent`, the stable installed
+executable basename used by previous signed agents and system workers. The
+downloaded assets for new releases are named `thelyn-host-agent-linux-*` and
+`thelyn-agent-updater-linux-*`; the resolver also accepts historical assets
+without modifying their published release metadata. New installations using the
+previous default service account name receive `thelyn-agent` and expose the
+`thelyn-agent.service` systemd alias. Repair retains
+the existing service account, state, unit names and internal executable paths.
+
+Do not rename the v1 installed executables or their system units in place:
+historical agents, updater binaries, repair scripts, ownership inventories,
+rollback and uninstall depend on them. A future filesystem rename needs an
+explicit coordinated installation-format migration, including downgrade tests.
+The previous system-updater environment variable is accepted for deployed
+systemd drop-ins.
 The installed updater and unit checksums are recorded separately in
 `installer-files.json`; ordinary agent updates never overwrite those files.
 Identity, CA, configuration and persistent state are outside either list. Future releases may add validated package files only after the

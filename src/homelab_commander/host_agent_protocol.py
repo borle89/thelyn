@@ -1,6 +1,8 @@
 """Pure host-agent request and response protocol; no transport or execution."""
 from __future__ import annotations
 
+from .agent_release_naming import AGENT_RUNTIME_NAME
+
 import json
 import re
 from .gitea import GiteaError
@@ -307,7 +309,7 @@ def _agent_operation(request):
                     and type(inventory["schema_version"]) is int and inventory["schema_version"] == 1
                     and inventory["version"] == request["version"]
                     and inventory["platform"] in ("linux-amd64", "linux-arm64")
-                    and inventory["files"] == [{"path": "rootine-host-agent", "sha256": request["sha256"]}]):
+                    and inventory["files"] == [{"path": AGENT_RUNTIME_NAME, "sha256": request["sha256"]}]):
                 return
     if (isinstance(request, dict) and set(request)=={"operation","job_id"}
             and request["operation"] in ("uninstall", "update_receipt") and isinstance(request["job_id"],str)

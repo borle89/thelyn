@@ -21,7 +21,7 @@ class WebApprovalTest(unittest.TestCase):
             return {"grant": "fixture-grant", "expires": 123}
 
         def read(_):
-            self.fail("Issuing must not run a Commander action")
+            self.fail("Issuing must not run a Thelyn action")
 
         with TemporaryDirectory() as work:
             store = WebBootstrap(work)

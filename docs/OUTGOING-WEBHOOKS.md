@@ -16,7 +16,7 @@ For durable automatic events and test sends, also set
 an operator-owned state directory. New files are created with mode 0600.
 Use the same file and destination configuration for the event-producing
 gateway, the Thelyn instance exposing the outgoing operations, and a
-separate worker running `commander-webhook-out` (or
+separate worker running `thelyn-webhook-out` (or
 `python -m homelab_commander.platform_webhooks`). Starting or configuring
 that worker is an explicit deployment step; nothing is sent by merely
 installing Thelyn. `--once` drains currently due events and exits.
@@ -255,7 +255,7 @@ On the independent recovery host, use `recovery/compose.webhooks.yaml`
 alongside `recovery/compose.example.yaml`, with the same existing operator-owned
 receipt directory accessible to the watchdog, Recovery UI, and separate
 notification worker. Copy a verified core image containing the outgoing
-worker there in advance. The worker runs `commander-webhook-out` with its own
+worker there in advance. The worker runs `thelyn-webhook-out` with its own
 persistent outbox and protected destination configuration; it runs even when
 Thelyn is unreachable. The watchdog uses its existing one-minute timer,
 with the receipt directory set in that timer's environment. Keep

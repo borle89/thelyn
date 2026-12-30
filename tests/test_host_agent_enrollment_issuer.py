@@ -17,7 +17,7 @@ class InstallerIssuerTest(unittest.TestCase):
             try:
                 env = {
                     "HOMELAB_COMMANDER_AGENT_GATEWAY_STATE": work,
-                    "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "http://rootine.example",
+                    "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "http://thelyn.example",
                     "HOMELAB_COMMANDER_AGENT_BINARY_URL": "https://packages.example/agent",
                     "HOMELAB_COMMANDER_AGENT_BINARY_SHA256": "a" * 64,
                     "HOMELAB_COMMANDER_AGENT_UPDATER_BINARY_URL": "https://packages.example/updater",
@@ -25,7 +25,7 @@ class InstallerIssuerTest(unittest.TestCase):
                     "HOMELAB_COMMANDER_AGENT_SERVICE_USER": "agent",
                 }
                 command = issuer_from_env(env)("new-host")
-                self.assertIn("http://rootine.example", command)
+                self.assertIn("http://thelyn.example", command)
                 self.assertIn("https://packages.example/agent", command)
                 self.assertEqual(registry.db.execute("SELECT agent_id FROM pairing").fetchall(),
                                  [("new-host",)])
@@ -50,7 +50,7 @@ class InstallerIssuerTest(unittest.TestCase):
             self.addCleanup(registry.db.close)
             env = {
                 "HOMELAB_COMMANDER_AGENT_GATEWAY_STATE": work,
-                "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "https://rootine.example",
+                "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "https://thelyn.example",
                 "HOMELAB_COMMANDER_AGENT_BINARY_URL": "https://packages.example/agent",
                 "HOMELAB_COMMANDER_AGENT_BINARY_SHA256": "a" * 64,
                 "HOMELAB_COMMANDER_AGENT_UPDATER_BINARY_URL": "https://packages.example/updater",
@@ -106,7 +106,7 @@ class InstallerIssuerTest(unittest.TestCase):
             try:
                 env = {
                     "HOMELAB_COMMANDER_AGENT_GATEWAY_STATE": work,
-                    "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "https://rootine.example",
+                    "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "https://thelyn.example",
                     "HOMELAB_COMMANDER_AGENT_BINARY_URL": "https://packages.example/agent",
                     "HOMELAB_COMMANDER_AGENT_BINARY_SHA256": "a" * 64,
                     "HOMELAB_COMMANDER_AGENT_SERVICE_USER": "agent",
@@ -121,7 +121,7 @@ class InstallerIssuerTest(unittest.TestCase):
         import shlex
         from homelab_commander.host_client import _encode_link, render_agent_install
 
-        cmd = render_agent_install(server="http://rootine.example", bundle_url="https://packages.example/agent",
+        cmd = render_agent_install(server="http://thelyn.example", bundle_url="https://packages.example/agent",
                                    digest="a" * 64, updater_url="https://packages.example/updater",
                                    updater_digest="b" * 64, user="agent", ca_pem=None,
                                    code=_encode_link(bytes(32)))
@@ -146,7 +146,7 @@ class ConnectedInstallerTest(unittest.TestCase):
 
         origin = "https://repo.example"
         files = {}
-        def release(version, *, complete=True, prerelease=False):
+        def release(version, *, complete=True, prerelease=False, branded=False):
             tag = "host-agent-" + version
             summaries, rows = [], []
             def put(name, data, summarize=True):
@@ -160,7 +160,7 @@ class ConnectedInstallerTest(unittest.TestCase):
             manifest = {"version": version, "release_tag": tag, "artifacts": [], "updaters": []}
             for platform in ("linux-amd64", "linux-arm64"):
                 for key, prefix in (("artifacts", "rootine-host-agent-"), ("updaters", "rootine-agent-updater-")):
-                    name = prefix + platform
+                    name = (prefix.replace("rootine-", "thelyn-") if branded else prefix) + platform
                     data = f"{version}/{name}".encode()
                     digest = put(name, data)
                     manifest[key].append({"platform": platform, "asset": name,
@@ -174,7 +174,7 @@ class ConnectedInstallerTest(unittest.TestCase):
             return {"tag_name": tag, "draft": False, "prerelease": prerelease, "assets": rows}
 
         releases = [release("v0.1.0"), release("v0.2.0-rc.1", prerelease=True),
-                    release("v0.2.0-rc.2", prerelease=True),
+                    release("v0.2.0-rc.2", prerelease=True, branded=True),
                     release("v0.2.0-rc.3", complete=False, prerelease=True)]
         def get(path):
             if "/releases?" in path:
@@ -191,7 +191,10 @@ class ConnectedInstallerTest(unittest.TestCase):
             preview = source.latest_installation(preview=True)
         self.assertEqual({row[0].version for row in stable.values()}, {"v0.1.0"})
         self.assertEqual({row[0].version for row in preview.values()}, {"v0.2.0-rc.2"})
+        self.assertIn("rootine-host-agent-", stable["linux-amd64"][0].release_url)
         for platform, (agent, updater, inventory) in preview.items():
+            self.assertIn("thelyn-host-agent-", agent.release_url)
+            self.assertIn("thelyn-agent-updater-", updater.release_url)
             self.assertEqual(updater.platform, platform + "-updater")
             self.assertEqual(agent.platform, platform)
             self.assertEqual(inventory["files"][0]["sha256"], agent.sha256)

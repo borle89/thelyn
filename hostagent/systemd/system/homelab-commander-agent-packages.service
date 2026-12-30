@@ -1,5 +1,5 @@
 [Unit]
-Description=Apply one explicitly staged host package job
+Description=Apply one explicitly staged Thelyn host package job
 
 [Service]
 Type=oneshot

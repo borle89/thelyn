@@ -2,6 +2,12 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.1.1-rc.2 — Release candidate
+
+- Standardized Thelyn product names, installation labels, command aliases and release asset naming while retaining compatibility with existing installations and updates.
+- Configured REST resources can upload files and optional text form fields using multipart requests. Existing JSON requests, authentication and API write policy are unchanged.
+- This is a pre-release for testing, not a Stable release.
+
 ## 1.1.1-rc.1 — Release candidate
 
 - Tune groups package update candidates by observed origin and displays counts and expandable package details, retaining complete pagination.

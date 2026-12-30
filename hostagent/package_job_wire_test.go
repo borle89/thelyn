@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"rootine/hostagent/internal/hostpackages"
+	"thelyn/hostagent/internal/hostpackages"
 	"testing"
 )
 

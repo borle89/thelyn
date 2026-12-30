@@ -38,7 +38,7 @@ class ConfiguredArtifactTests(unittest.TestCase):
     def test_existing_github_schema_and_private_download(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            settings = {"directory": str(root / "legacy"), "public_origin": "https://rootine.example.invalid",
+            settings = {"directory": str(root / "legacy"), "public_origin": "https://thelyn.example.invalid",
                         "budget_bytes": 1000, "artifacts": [{
                             "version": self.version, "platform": self.platform, "sha256": self.digest,
                             "release_url": "https://github.com/org/repo/releases/download/" + self.version + "/agent",
@@ -62,7 +62,7 @@ class ConfiguredArtifactTests(unittest.TestCase):
                 request = opening.call_args.args[0]
                 self.assertEqual(request.full_url, ref.release_url)
                 self.assertEqual(request.get_header("Authorization"), "token fixture-token")
-                self.assertEqual(result["artifact_url"], "https://rootine.example.invalid/agent/artifacts/"
+                self.assertEqual(result["artifact_url"], "https://thelyn.example.invalid/agent/artifacts/"
                                  + self.version + "/" + self.platform)
                 self.assertEqual(result["sha256"], self.digest)
                 self.assertNotIn("fixture-token", json.dumps(result))
@@ -87,7 +87,7 @@ class ConfiguredArtifactTests(unittest.TestCase):
         self.assertEqual(redirected.full_url, cdn)
         self.assertIsNone(redirected.get_header("Authorization"))
         with tempfile.TemporaryDirectory() as work:
-            cache = ArtifactCache(work, [ref], public_origin="https://rootine.example.invalid",
+            cache = ArtifactCache(work, [ref], public_origin="https://thelyn.example.invalid",
                                   budget_bytes=1000, opener=lambda url, timeout: io.BytesIO(self.asset))
             with cache.open_asset(self.version, self.platform) as stream:
                 self.assertEqual(stream.read(), self.asset)
@@ -105,7 +105,7 @@ class ConfiguredArtifactTests(unittest.TestCase):
         with self.assertRaises(ArtifactUnavailable):
             next_request("http://gitea.example.invalid/agent")
         with tempfile.TemporaryDirectory() as work:
-            cache = ArtifactCache(work, [ref], public_origin="https://rootine.example.invalid",
+            cache = ArtifactCache(work, [ref], public_origin="https://thelyn.example.invalid",
                                   budget_bytes=1000)
             with patch("homelab_commander.agent_artifacts._private_release_response",
                        return_value=io.BytesIO(b"bad")):
@@ -121,14 +121,14 @@ class ConnectedReleaseTests(unittest.TestCase):
         source.start()
         self.addCleanup(source.stop)
 
-    def configured(self, directory, *, missing_digest=False, wrong_version=False, standard=False):
+    def configured(self, directory, *, missing_digest=False, wrong_version=False, standard=False, branded=False):
         root = Path(directory)
         origin = "https://releases.example.invalid"
         version = "v0.1.0-rc.2"
         tag = "host-agent-" + version
         platform = "linux-amd64"
         binary = b"staged synthetic bytes"
-        name = "rootine-host-agent-linux-amd64"
+        name = ("thelyn" if branded else "rootine") + "-host-agent-linux-amd64"
         digest = hashlib.sha256(binary).hexdigest()
         files = {
             "manifest.json": json.dumps({"version": "v0.1.0-rc.1" if wrong_version else version,
@@ -181,6 +181,10 @@ class ConnectedReleaseTests(unittest.TestCase):
     def test_exact_connected_release_works_without_per_version_records(self):
         with tempfile.TemporaryDirectory() as work:
             self.configured(work)
+
+    def test_branded_connected_release(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.configured(work, branded=True)
 
     def test_standard_gateway_source_without_prebuilt_artifacts_json(self):
         with tempfile.TemporaryDirectory() as work:

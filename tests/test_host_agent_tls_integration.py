@@ -24,13 +24,13 @@ class AgentInstallTransportTest(unittest.TestCase):
             digest="a" * 64, user="operator", ca_pem=None, code=_encode_link(bytes(32)),
         )
         for scheme in ("http", "https"):
-            server = f"{scheme}://rootine.example.net"
+            server = f"{scheme}://thelyn.example.net"
             with self.subTest(scheme=scheme):
                 command = render_agent_install(server=server, **options)
                 assignment = next(line for line in command.splitlines() if line.startswith("server="))
                 self.assertEqual(shlex.split(assignment), [f"server={server}"])
         with self.assertRaises(ValueError):
-            render_agent_install(server="http://rootine.example.net",
+            render_agent_install(server="http://thelyn.example.net",
                                  **{**options, "bundle_url": "http://packages.example.net/agent"})
 
 
@@ -38,7 +38,7 @@ class AgentInstallTransportTest(unittest.TestCase):
     all(importlib.util.find_spec(name) for name in ("aiohttp", "cryptography", "websockets")),
     "the agent-link dependencies are needed",
 )
-@unittest.skipUnless(os.environ.get("ROOTINE_TEST_AGENT_BINARY"), "a built Go agent is needed")
+@unittest.skipUnless(os.environ.get("THELYN_TEST_AGENT_BINARY"), "a built Go agent is needed")
 class AgentTLSIntegrationTest(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(shutil.which("openssl"), "openssl is needed for the TLS fixture")
     async def test_https_enrollment_and_wss_reconnect(self):
@@ -73,7 +73,7 @@ class AgentTLSIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 scheme = "https" if secure else "http"
                 url = f"{scheme}://127.0.0.1:{runner.addresses[0][1]}"
                 state = folder / "agent.json"
-                cmd = (os.environ["ROOTINE_TEST_AGENT_BINARY"],)
+                cmd = (os.environ["THELYN_TEST_AGENT_BINARY"],)
                 common = ("--state", str(state))
                 if secure:
                     common += ("--ca-file", str(cert))
@@ -124,7 +124,7 @@ class AgentTLSIntegrationTest(unittest.IsolatedAsyncioTestCase):
                     await gateway.request("unknown-agent", {"operation": "service_status", "unit": "dbus.service"})
                 with self.assertRaisesRegex(HostClientError, "Operation not implemented"):
                     await gateway.request("lab-agent", {"operation": "service_status", "unit": "--help.service"})
-                unit = os.environ.get("ROOTINE_TEST_SYSTEMD_SERVICE")
+                unit = os.environ.get("THELYN_TEST_SYSTEMD_SERVICE")
                 if unit:
                     direct = subprocess.check_output(
                         ["/usr/bin/systemctl", "--no-pager", "show", "--property=LoadState",

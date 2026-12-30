@@ -1,4 +1,4 @@
-"""Commander stdio + Compose HTTP protocol; only the Docker Unix connect is replaced."""
+"""Thelyn stdio + Compose HTTP protocol; only the Docker Unix connect is replaced."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os

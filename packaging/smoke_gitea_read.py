@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only acceptance probe for an installed Commander MCP and a Gitea repository."""
+"""Read-only acceptance probe for an installed Thelyn MCP and a Gitea repository."""
 import argparse
 import json
 import re
@@ -60,16 +60,16 @@ def verify(command, repository, pull, expected_head, *, run_id=None, job_id=None
     process = subprocess.run(command, input="\n".join(map(json.dumps, frames)) + "\n",
                              capture_output=True, text=True, timeout=timeout, check=False)
     if process.returncode:
-        raise RuntimeError("Commander MCP process failed")
+        raise RuntimeError("Thelyn MCP process failed")
     replies = {}
     for line in process.stdout.splitlines():
         frame = json.loads(line)
         if not isinstance(frame, dict) or type(frame.get("id")) is not int or frame["id"] in replies:
-            raise RuntimeError("Invalid or duplicate Commander reply")
+            raise RuntimeError("Invalid or duplicate Thelyn reply")
         replies[frame["id"]] = frame
     if (replies.get(1, {}).get("result", {}).get("protocolVersion") != "2025-06-18"
             or set(replies) != set(range(1, len(checks) + 2))):
-        raise RuntimeError("Commander MCP replies incomplete")
+        raise RuntimeError("Thelyn MCP replies incomplete")
 
     outcomes = {}
     for ident, (name, check) in enumerate(checks, 2):
@@ -99,7 +99,7 @@ def main():
         results = verify(command or [sys.executable, "-m", "homelab_commander.server"],
                          args.repository, args.pull, args.head, run_id=args.run_id, job_id=args.job_id)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, UnicodeError):
-        print("Gitea read smoke: Commander transport or arguments failed", file=sys.stderr)
+        print("Gitea read smoke: Thelyn transport or arguments failed", file=sys.stderr)
         return 2
     for name, result in results.items():
         print(f"{name}: {'OK' if result else 'FAILED'}")

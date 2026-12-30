@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import rootine_recovery as recovery
+import thelyn_recovery as recovery
 
-CLI = Path(__file__).with_name("rootine_recovery.py")
+CLI = Path(__file__).with_name("thelyn_recovery.py")
 
 
 class RecoveryTest(unittest.TestCase):
@@ -108,7 +108,7 @@ class RecoveryTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 recovery.create(self.source, self.bundle)
         self.assertFalse(self.bundle.exists())
-        self.assertEqual(list(self.root.glob(".rootine-recovery-*")), [])
+        self.assertEqual(list(self.root.glob(".thelyn-recovery-*")), [])
 
     def test_concurrent_empty_destination_is_not_replaced(self):
         stage = self.root / "stage"

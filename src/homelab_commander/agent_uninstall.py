@@ -1,11 +1,12 @@
 """Fixed, operator-issued Host Agent removal and authenticated completion ledger."""
 import re
 import secrets
+from .agent_release_naming import UPDATER_RUNTIME_NAME
 
 _JOB = re.compile(r"[0-9a-f]{32}")
 _AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 _DOMAIN = b"commander-agent-uninstall-v1\x00"
-_UPDATER = "/opt/homelab-commander-agent/rootine-agent-updater"
+_UPDATER = f"/opt/homelab-commander-agent/{UPDATER_RUNTIME_NAME}"
 
 
 class AgentUninstall:

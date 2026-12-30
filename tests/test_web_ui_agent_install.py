@@ -23,7 +23,7 @@ class AgentInstallWebTests(unittest.TestCase):
             registry = AgentRegistry(folder / "agents.sqlite3")
             operator = OperatorAuth(token)
             env = {"HOMELAB_COMMANDER_AGENT_GATEWAY_STATE": work,
-                   "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "https://rootine.example",
+                   "HOMELAB_COMMANDER_AGENT_INSTALL_ORIGIN": "https://thelyn.example",
                    "HOMELAB_COMMANDER_AGENT_BINARY_URL": "https://packages.example/agent",
                    "HOMELAB_COMMANDER_AGENT_BINARY_SHA256": "a" * 64,
                    "HOMELAB_COMMANDER_AGENT_UPDATER_BINARY_URL": "https://packages.example/updater",

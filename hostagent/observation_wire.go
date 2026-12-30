@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"rootine/hostagent/internal/observation"
+	"thelyn/hostagent/internal/observation"
 )
 
 type observationManager struct {
