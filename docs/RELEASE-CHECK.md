@@ -32,7 +32,7 @@ The update screen distinguishes these cases:
   channel. This is different from a failed catalogue request.
 
 The distribution-defined public source takes precedence over explicitly configured local or repository-backed catalogs.
-Selecting a channel never performs an update or downgrade.
+Selecting a channel never performs an update or downgrade. Releases before 1.1.1-rc.3 provide version checking without an Update button. Use the [manual upgrade guide](UPGRADE.md) for these installations; standard installations from rc.3 can offer the explicit button for confirmed newer published versions.
 
 The repository-backed gateway reports its enrolled roster directly, including newly paired or offline agents; the standalone catalog may use configured agent links and the gateway socket. A missing agent report remains unknown. Matching a platform and finding a newer release is not proof of protocol compatibility; update execution continues to enforce its own compatibility checks and is outside this checker.
 

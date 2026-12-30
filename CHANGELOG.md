@@ -2,6 +2,13 @@
 
 This file records user-visible changes. Published versions are identified by their GitHub release and corresponding source tag. The release notes list installation or migration steps and known limitations where applicable.
 
+## 1.1.1-rc.3 — Release candidate
+
+- Thelyn updates shows an explicit Update button beside a confirmed newer public release in the selected channel and links directly to the release changelog.
+- Standard Community installations use the existing self-update queue and an independent installation-host worker to update the matching Core and HTTP images, confirm readiness, and restore the previous deployment if the switch fails. Changing the channel never installs an update.
+- Added a [manual upgrade guide](docs/UPGRADE.md) for existing installations without an Update button.
+- This is a pre-release for testing, not a Stable release.
+
 ## 1.1.1-rc.2 — Release candidate
 
 - Standardized Thelyn product names, installation labels, command aliases and release asset naming while retaining compatibility with existing installations and updates.

@@ -37,6 +37,8 @@ Git and internet access are required to obtain the release source. Install curl 
 
 ## 2. Install the standard CE stack
 
+Already have Thelyn installed? Follow the [manual upgrade guide](UPGRADE.md), not the fresh installer. For newer releases with the Web Update button, download the verified image digests, confirm both image configuration IDs and tag them locally with their matching release tags as shown in the [upgrade guide](UPGRADE.md#2-verify-and-download-the-selected-release).
+
 ### Verify the published release
 
 For [v1.1.0](https://github.com/borle89/thelyn/releases/tag/v1.1.0), download and verify the release evidence in a new directory. Compare the public key fingerprint with the published project release identity in the [release verification instructions](https://github.com/borle89/thelyn/releases/download/v1.1.0/VERIFY.md). Stop if any command fails.

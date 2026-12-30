@@ -1,3 +1,3 @@
 """Thelyn MCP core."""
 
-__version__ = "1.1.1-rc.2"
+__version__ = "1.1.1-rc.3"

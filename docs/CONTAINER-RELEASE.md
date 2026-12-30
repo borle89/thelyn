@@ -22,6 +22,8 @@ must follow their update and recovery instructions, not the fresh installer.
 
 ## Release channels and updating
 
+For existing installations without an Update button, follow the [manual upgrade guide](UPGRADE.md). It covers both matching images, signature and digest verification, backups and recovery.
+
 Stable contains final public releases. Beta contains explicitly published
 public prereleases. The [release discovery guide](RELEASE-CHECK.md)
 explains missing sources, current and stale catalogue results. A private
