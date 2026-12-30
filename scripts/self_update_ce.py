@@ -8,11 +8,10 @@ import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
 
-from install_ce import compose, run, verify_services, clean_environment, UID, GID
+from install_ce import compose, run, verify_services, UID, GID
 from upgrade_ce import prepare_upgrade, restore_manifests, verify_config
 
 SOURCE=Path(__file__).resolve().parents[1]
@@ -37,11 +36,31 @@ def public_images(core,http):
     return public_update.version_key(core.rsplit(":",1)[1]) is not None
 
 
+def register_ownership(root,source):
+    """Keep the existing independent uninstall worker's ownership up to date."""
+    manifest=root/"uninstall-ownership.json"
+    if not manifest.is_file():
+        raise ValueError("Standard deployment ownership manifest unavailable")
+    value=json.loads(manifest.read_text())
+    path=str(root/WORKER)
+    if not any(item.get("path")==path for item in value["files"]):
+        value["files"].append({"root":str(root),"path":path,"kind":"configuration"})
+        manifest.write_text(json.dumps(value,indent=2)+"\n")
+    state=root.with_name(root.name+"-uninstall")
+    if state.is_dir():
+        uninstall=source/"src/homelab_commander/full_uninstall.py"
+        run([sys.executable,uninstall,"refresh","--state",state,"--manifest",manifest])
+        worker=state/"worker.py"
+        if worker.is_file():
+            shutil.copyfile(uninstall,worker)
+
+
 def provision(root, *, source=SOURCE, automatic=True):
     """Attach the dedicated host-owned queue to the standard deployment; no Docker socket."""
     root=Path(root).resolve()
     if not root.is_dir() or any(c.isspace() or c in "%$" for c in str(root)):
         raise ValueError("Invalid standard update installation path")
+    register_ownership(root,source)
     directory=root/WORKER
     directory.mkdir(mode=0o755,exist_ok=True)
     queue=directory/"queue"
@@ -155,9 +174,12 @@ class StandardPackages:
             return {"status":"rolled_back"}
         companions={}
         for name in ("webhook-out","history"):
-            cid=compose(root,"ps","-q",name,capture=True).stdout.strip()
-            actual=run(["docker","inspect","--format","{{.Image}} {{.State.Running}}",cid],capture=True).stdout.strip()
-            companions[name]={"status":"updated" if actual==release["core"]["config_id"]+" true" else "unconfirmed"}
+            try:
+                cid=compose(root,"ps","-q",name,capture=True).stdout.strip()
+                actual=run(["docker","inspect","--format","{{.Image}} {{.State.Running}}",cid],capture=True).stdout.strip()
+                companions[name]={"status":"updated" if actual==release["core"]["config_id"]+" true" else "unconfirmed"}
+            except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+                companions[name]={"status":"unconfirmed","reason":"running_image_unconfirmed"}
         return {"status":"healthy","image_id":release["http"]["config_id"],"companions":companions}
 
 

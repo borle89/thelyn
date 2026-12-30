@@ -45,7 +45,6 @@ from . import web_uninstall
 
 # API Targets keeps its own compact list layout without changing shared controls.
 _API_TARGET_STYLE = """
-.release-update-inline{display:inline-block;margin-inline-start:.5rem}
 .api-target-list { list-style:none; padding:0; margin:.7rem 0; }
 .api-target-row { padding:.65rem .8rem; margin:.45rem 0; border:1px solid var(--line); border-radius:.6rem;
   background:var(--paper); overflow-wrap:anywhere; }
@@ -1776,6 +1775,7 @@ MOBILE_NAV_JS = """
 """
 
 STYLE = """
+.release-update-inline{display:inline-block;margin-inline-start:.5rem}
 #credential-storage [hidden] { display: none !important; }
 #credential-storage:has(select[name="enabled"] option[value="0"]:checked) .credential-openbao,
 #credential-storage:has(select[name="enabled"] option[value="1"]:checked) .credential-internal { display: none; }

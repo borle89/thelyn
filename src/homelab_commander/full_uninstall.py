@@ -292,9 +292,9 @@ class Worker:
                         directory=Path("/etc/systemd/system")
                         path_unit,service=base+".path",base+".service"
                         if (directory/path_unit).is_file():
+                            command("systemctl","disable","--now",path_unit)
                             if subprocess.run(["systemctl","is-active","--quiet",service]).returncode==0:
                                 raise RuntimeError("Thelyn update is running; retry uninstall after it completes")
-                            command("systemctl","disable","--now",path_unit)
                             for unit in (path_unit,service):
                                 (directory/unit).unlink(missing_ok=True)
                             command("systemctl","daemon-reload")

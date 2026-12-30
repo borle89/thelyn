@@ -414,7 +414,7 @@ def run_update_job(packages, request, repository, *, pre_update=None, queue_owne
         else:
             outcome = {"status": "failed_before_switch", "phase": "turnback_backup",
                        "reason": "backup_not_confirmed"}
-    except (OSError, ValueError, PackageError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, TypeError, PackageError, subprocess.SubprocessError):
         outcome = {"status": "failed_before_switch"}
     with queue._locked():
         from .webhook_self_update import record
